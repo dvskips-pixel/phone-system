@@ -18,7 +18,8 @@ const { Engine } = require('./js/engine');
 const { runAllTests, runTest, TESTS } = require('./js/uat');
 
 const PORT = process.env.PORT || 3000;
-const HOST = process.env.HOST || '127.0.0.1';
+const HOST = process.env.HOST || '0.0.0.0';
+
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
