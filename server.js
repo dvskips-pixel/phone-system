@@ -11,7 +11,7 @@ const url = require('url');
 const crypto = require('crypto');
 
 // Load Spectrum Credit Core Modules
-const { ROLES, DEFAULT_PERMS, CATALOGUE, PEOPLE } = require('./js/data');
+const { ROLES, DEFAULT_PERMS } = require('./js/data');
 
 const { KES, money, D, normPhone, luhnOk, makeImei, buildSchedule } = require('./js/ledger');
 const { Engine } = require('./js/engine');
@@ -113,7 +113,7 @@ const server = http.createServer(async (req, res) => {
       // 3. Catalogue
       if (pathname === '/api/catalogue' && method === 'GET') {
         return jsonResponse(res, 200, {
-          catalogue: CATALOGUE
+          catalogue: []
         });
       }
 

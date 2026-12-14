@@ -2,55 +2,90 @@
 
 (function () {
   const {
-    ROLES, DEFAULT_PERMS, DOC_KINDS, REASON_CODES,
-    CLAUSE_KEYS, CLAUSE_TITLES, DEFAULT_CLAUSES, PEOPLE, CATALOGUE
-  } = window.SpectrumData || window.AwamuData;
+    ROLES, DEFAULT_PERMS, PERM_ROWS, SYSTEM_ONLY, DOC_KINDS, REASON_CODES,
+    CLAUSE_KEYS, CLAUSE_TITLES, DEFAULT_CLAUSES
+  } = window.SpectrumData || window. SpectrumData;
 
   const {
     KES, money, D, normPhone, luhnOk, makeImei, buildSchedule
-  } = window.SpectrumLedger || window.AwamuLedger;
+  } = window.SpectrumLedger || window. SpectrumLedger;
 
   const {
-    Engine, setupCatalogue, runFlow, payInst, seedDemo
-  } = window.SpectrumEngine || window.AwamuEngine;
+    Engine
+  } = window.SpectrumEngine || window. SpectrumEngine;
 
-  const {
-    TESTS, runTest, runAllTests
-  } = window.SpectrumUat || window.AwamuUat;
-
-  const KEY = 'spectrum-credit-state-v3';
+  const KEY = 'spectrum-credit-state-v4';
+  const AUDIT_CLEAR_KEY = 'spectrum-credit-audit-cleared-v1';
+  const AUTH_KEY = 'spectrum-credit-demo-session';
+  const LOGIN_ACCOUNTS = [
+    { role: 'Super Admin', email: 'superadmin@spectrum.co.ke', password: 'SpC!Admin-92#Kp' },
+    { role: 'Product Admin', email: 'product.admin@spectrum.co.ke', password: 'SpC!Product-47#Mv' },
+    { role: 'Sales Agent', email: 'sales.agent@spectrum.co.ke', password: 'SpC!Sales-35#Rt' },
+    { role: 'Credit/Risk Officer', email: 'risk.officer@spectrum.co.ke', password: 'SpC!Risk-81#Na' },
+    { role: 'Approver', email: 'approver@spectrum.co.ke', password: 'SpC!Approve-63#Vx' },
+    { role: 'Senior Approver', email: 'senior.approver@spectrum.co.ke', password: 'SpC!Senior-28#Jq' },
+    { role: 'Inventory Officer', email: 'inventory.officer@spectrum.co.ke', password: 'SpC!Stock-74#Bw' },
+    { role: 'Finance Officer', email: 'finance.officer@spectrum.co.ke', password: 'SpC!Finance-52#Hz' },
+    { role: 'Finance Approver', email: 'finance.approver@spectrum.co.ke', password: 'SpC!FinApprove-39#Dk' },
+    { role: 'Collections Officer', email: 'collections.officer@spectrum.co.ke', password: 'SpC!Collect-16#Fc' },
+    { role: 'Auditor', email: 'auditor@spectrum.co.ke', password: 'SpC!Audit-48#Wp' },
+    { role: 'Compliance Officer', email: 'compliance.officer@spectrum.co.ke', password: 'SpC!Compliance-67#Ts' }
+  ];
+  const ATTACHMENT_DB = 'spectrum-credit-attachments-v1';
+  const ATTACHMENT_STORE = 'customer-files';
   let E;
   const ui = {
     view: 'overview',
     appId: null,
     leaseId: null,
-    tests: {},
     appFilter: 'All',
+    inventoryQuery: '',
+    inventoryFilter: 'All',
     secOnly: false,
     agent: 'All agents',
     cust: null,
-    devId: null
+    devId: null,
+    authView: 'login',
+    resetEmail: '',
+    resetNotice: '',
+    loginMethod: 'password',
+    loginPhone: '',
+    loginEmail: ''
   };
+
+  const THEME_KEY = 'spectrum-credit-theme';
+  function applyTheme(theme, persist = false) {
+    const selected = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = selected;
+    if (persist) {
+      try { localStorage.setItem(THEME_KEY, selected); } catch (e) { console.warn('Could not save theme preference.', e); }
+    }
+    document.querySelectorAll('.theme-switch button').forEach(button => {
+      const active = button.dataset.theme === selected;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+  }
 
   function loadEngine() {
     try {
       let raw = localStorage.getItem(KEY);
-      if (!raw) {
-        raw = localStorage.getItem('awamu-state-v3');
-      }
       if (raw) {
         const s = JSON.parse(raw);
         if (s && s.v === 3) {
-          if (s.settings && s.settings.company && s.settings.company.includes('Awamu')) {
+          if (s.settings && s.settings.company && s.settings.company.includes('Spectrum')) {
             s.settings.company = 'Spectrum Credit Limited';
           }
           return new Engine(s);
         }
       }
+      // Drop earlier seeded/demo state when migrating to the clean workspace.
+      localStorage.removeItem('spectrum-credit-state-v3');
+      localStorage.removeItem('Spectrum-credit-state-v3');
     } catch (e) {
       console.warn('Failed to load state from localStorage:', e);
     }
-    return new Engine(seedDemo());
+    return new Engine(Engine.blank());
   }
 
 
@@ -60,6 +95,74 @@
     } catch (e) {
       console.warn('Failed to save state to localStorage:', e);
     }
+  }
+
+  function attachmentDatabase() {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(ATTACHMENT_DB, 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains(ATTACHMENT_STORE)) request.result.createObjectStore(ATTACHMENT_STORE);
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('Could not open local attachment storage.'));
+    });
+  }
+
+  async function saveCustomerAttachment(key, file) {
+    const db = await attachmentDatabase();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(ATTACHMENT_STORE, 'readwrite');
+      tx.objectStore(ATTACHMENT_STORE).put({ blob: file, name: file.name, type: file.type || '' }, key);
+      tx.oncomplete = () => { db.close(); resolve(key); };
+      tx.onerror = () => { db.close(); reject(tx.error || new Error(`Could not save ${file.name}.`)); };
+      tx.onabort = () => { db.close(); reject(tx.error || new Error(`Could not save ${file.name}.`)); };
+    });
+  }
+
+  async function deleteCustomerAttachment(key) {
+    const db = await attachmentDatabase();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(ATTACHMENT_STORE, 'readwrite');
+      tx.objectStore(ATTACHMENT_STORE).delete(key);
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error || new Error('Could not remove an unused attachment.')); };
+      tx.onabort = () => { db.close(); reject(tx.error || new Error('Could not remove an unused attachment.')); };
+    });
+  }
+
+  async function getCustomerAttachment(key) {
+    const db = await attachmentDatabase();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(ATTACHMENT_STORE, 'readonly');
+      const request = tx.objectStore(ATTACHMENT_STORE).get(key);
+      request.onsuccess = () => { const record = request.result; db.close(); resolve(record || null); };
+      request.onerror = () => { db.close(); reject(request.error || new Error('Could not read the attachment.')); };
+    });
+  }
+
+  async function attachCustomerFile(customerId, slot, file) {
+    const customer = E.s.customers.find(item => item.id === customerId);
+    if (!customer) throw new Error('Customer record was not found.');
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) throw new Error(`${file.name} is larger than the 5 MB limit.`);
+    if (!/\.(jpe?g|png|pdf)$/i.test(file.name) || (slot === 'photo' && !/\.(jpe?g|png)$/i.test(file.name))) {
+      throw new Error(slot === 'photo' ? 'Customer photos must be JPG or PNG files.' : 'Attachments must be JPG, PNG or PDF files.');
+    }
+    if (!(E.role === 'Sales Agent' && E.can('customer.register')) && !E.can('kyc.verify')) throw new Error('You do not have permission to update customer KYC files.');
+    const key = `customer-file-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    await saveCustomerAttachment(key, file);
+    const documents = customer.kyc.documents || (customer.kyc.documents = {});
+    const previousKey = documents[slot]?.storageKey;
+    documents[slot] = { name: file.name, sizeKB: Math.ceil(file.size / 1024), type: file.type || '', storageKey: key };
+    customer.kyc.status = 'Pending';
+    customer.kyc.by = null;
+    customer.kyc.at = null;
+    customer.kyc.note = 'A KYC attachment was added or replaced; review is required.';
+    E.log('KYC DOCUMENT', customer.id, `${slot} attachment added or replaced`, 'WARN');
+    save();
+    render();
+    if (previousKey) deleteCustomerAttachment(previousKey).catch(error => console.warn('Could not remove replaced attachment.', error));
+    toast(`${file.name} attached to ${customer.name}. KYC review is required.`);
   }
 
   const $ = s => document.querySelector(s);
@@ -76,6 +179,165 @@
     const [y, m, d] = iso.split('-');
     return `${new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' })} ${+d} ${MON[m - 1]} ${y}`;
   };
+
+  const STAFF_DEPARTMENTS = ['Origination', 'Credit', 'Finance', 'Collections', 'Administration', 'Inventory', 'Committee', 'Operations'];
+  const REMOVED_STAFF_POSITIONS = new Set(['branch manager', 'loan officer', 'ceo / committee member']);
+  const STAFF_ORGANIZATIONS = ['Unassigned', 'BR-001', 'BR-002', 'BR-003'];
+  const COUNTIES = ['Baringo', 'Bomet', 'Bungoma', 'Busia', 'Elgeyo-Marakwet', 'Embu', 'Garissa', 'Homa Bay', 'Isiolo', 'Kajiado', 'Kakamega', 'Kericho', 'Kiambu', 'Kilifi', 'Kirinyaga', 'Kisii', 'Kisumu', 'Kitui', 'Kwale', 'Laikipia', 'Lamu', 'Machakos', 'Makueni', 'Mandera', 'Marsabit', 'Meru', 'Migori', 'Mombasa', "Murang'a", 'Nairobi', 'Nakuru', 'Nandi', 'Narok', 'Nyamira', 'Nyandarua', 'Nyeri', 'Samburu', 'Siaya', 'Taita-Taveta', 'Tana River', 'Tharaka-Nithi', 'Trans Nzoia', 'Turkana', 'Uasin Gishu', 'Vihiga', 'Wajir', 'West Pokot'];
+  const staffDepartment = role => ({
+    'Sales Agent': 'Origination', 'Credit/Risk Officer': 'Credit', 'Approver': 'Credit', 'Senior Approver': 'Credit',
+    'Finance Officer': 'Finance', 'Finance Approver': 'Finance', 'Collections Officer': 'Collections',
+    'Inventory Officer': 'Inventory', 'Super Admin': 'Administration', 'Product Admin': 'Administration',
+    'Auditor': 'Administration', 'Compliance Officer': 'Administration'
+  }[role] || 'Operations');
+
+  function ensureStaffRecords() {
+    if (!Array.isArray(E.s.staff)) {
+      E.s.staff = [
+        ...E.s.settings.agents.map(name => ({ name, role: 'Sales Agent' })),
+        ...E.s.settings.officers.map(name => ({ name, role: 'Collections Officer' }))
+      ].map(record => ({ id: E.id('STF'), email: '', status: 'Active', ...record }));
+    }
+    if (!E.s.staff.some(person => person.role === 'Super Admin' && person.status === 'Active')) {
+      E.s.staff.push({ id: E.id('STF'), name: 'System Administrator', role: 'Super Admin', email: '', status: 'Active' });
+    }
+    if (!Array.isArray(E.s.staffAssignments)) {
+      E.s.staffAssignments = E.s.staff.map(person => ({
+        id: E.id('ASN'), staffId: person.id, position: person.role, organization: 'BR-001',
+        department: staffDepartment(person.role), roleType: 'Primary', status: person.status || 'Active'
+      }));
+    }
+    if (!Array.isArray(E.s.staffChangeRequests)) E.s.staffChangeRequests = [];
+    if (!Array.isArray(E.s.staffPositions)) E.s.staffPositions = [];
+    if (!E.s.staffPositionsInitialized) {
+      if (!E.s.staffPositions.length) {
+        E.s.staffPositions = [
+          ['Credit Analyst', 'Credit'], ['Credit Officer', 'Credit'],
+          ['Finance Officer', 'Finance'], ['Collections Officer', 'Collections'],
+          ['Operations Officer', 'Operations'], ['Administrator', 'Administration']
+        ].map(([name, department]) => ({ id: E.id('POS'), name, department, description: '', createdBy: 'System', createdAt: E.s.date }));
+      }
+      E.s.staffPositionsInitialized = true;
+    }
+    E.s.staffPositions = E.s.staffPositions.filter(position => !REMOVED_STAFF_POSITIONS.has(position.name.trim().toLowerCase()));
+    if (!Array.isArray(E.s.perms['staff.changes.approve'])) E.s.perms['staff.changes.approve'] = [...DEFAULT_PERMS['staff.changes.approve']];
+  }
+
+  function ensureSystemConfig() {
+    const defaults = {
+      organizationName: E.s.settings.company || 'Spectrum Credit Limited', currency: 'KES — Kenyan Shilling', timezone: 'Africa/Nairobi (EAT)',
+      sessionTimeout: 30, databaseEngine: 'Browser Local Storage', databaseName: 'spectrum_lms', host: 'localhost',
+      port: 5432, username: 'spectrum_admin', sslMode: 'Disabled', minPasswordLength: 8, passwordExpiryDays: 90,
+      maxLoginAttempts: 5, lockoutMinutes: 15, mfa: 'Optional', auditLogging: 'Enabled', ipWhitelist: ''
+    };
+    E.s.systemConfig = { ...defaults, ...(E.s.systemConfig || {}) };
+    if (E.s.systemConfig.currency === 'KES') E.s.systemConfig.currency = defaults.currency;
+    if (E.s.systemConfig.timezone === 'Africa/Nairobi') E.s.systemConfig.timezone = defaults.timezone;
+    if (!Array.isArray(E.s.systemConfigAudit)) E.s.systemConfigAudit = [];
+  }
+
+  function syncStaffPools() {
+    const active = E.s.staff.filter(staff => staff.status === 'Active');
+    if (!active.some(staff => staff.role === 'Super Admin')) throw new Error('Keep at least one active Super Admin.');
+    const agents = active.filter(staff => staff.role === 'Sales Agent').map(staff => staff.name);
+    const officers = active.filter(staff => staff.role === 'Collections Officer').map(staff => staff.name);
+    E.s.settings.agents = agents;
+    E.s.settings.officers = officers;
+  }
+
+  function commitStaffChange(detail, change) {
+    const previous = {
+      staff: JSON.parse(JSON.stringify(E.s.staff)),
+      staffAssignments: JSON.parse(JSON.stringify(E.s.staffAssignments)),
+      agents: [...E.s.settings.agents],
+      officers: [...E.s.settings.officers]
+    };
+    try {
+      change();
+      syncStaffPools();
+      E.log('STAFF', 'staff directory', detail, 'WARN');
+    } catch (error) {
+      E.s.staff = previous.staff;
+      E.s.staffAssignments = previous.staffAssignments;
+      E.s.settings.agents = previous.agents;
+      E.s.settings.officers = previous.officers;
+      throw error;
+    }
+  }
+
+  function submitStaffChangeRequest(kind, summary, payload, targetId = null) {
+    const request = {
+      id: E.id('SCR'), kind, summary, payload: JSON.parse(JSON.stringify(payload)), targetId,
+      submittedBy: E.role, submittedAt: E.s.date, status: 'Pending approval'
+    };
+    E.s.staffChangeRequests.push(request);
+    E.log('STAFF REQUEST', request.id, `${summary} submitted for maker-checker approval`, 'WARN');
+    return request;
+  }
+
+  function decideStaffChangeRequest(id, approve, note = '') {
+    if (!E.can('staff.changes.approve')) E.need('staff.changes.approve');
+    const request = E.s.staffChangeRequests.find(item => item.id === id);
+    if (!request || request.status !== 'Pending approval') throw new Error('This staff change request is no longer pending.');
+    if (request.submittedBy === E.role) throw new Error('The maker cannot approve their own staff change request.');
+    if (!approve) {
+      request.status = 'Declined';
+      request.decidedBy = E.role;
+      request.decidedAt = E.s.date;
+      request.note = note;
+      E.log('STAFF CHECK', request.id, `Declined by ${E.role}${note ? ': ' + note : ''}`);
+      return request;
+    }
+
+    const v = request.payload;
+    if (request.kind === 'staff.add') {
+      if (E.s.staff.some(person => person.name.toLowerCase() === v.name.toLowerCase())) throw new Error('A staff member with that name already exists.');
+      commitStaffChange(`Approved staff addition: ${v.name}`, () => {
+        E.s.staff.push(v);
+        E.s.staffAssignments.push({
+          id: E.id('ASN'), staffId: v.id, position: v.position || v.role, organization: v.branch || 'Unassigned',
+          department: v.department || staffDepartment(v.role), roleType: 'Primary', status: v.status || 'Active'
+        });
+      });
+    } else if (request.kind === 'assignment.add') {
+      const person = E.s.staff.find(record => record.id === v.staffId && record.status !== 'Deleted');
+      if (!person) throw new Error('The selected staff member no longer exists.');
+      if (E.s.staffAssignments.some(item => item.staffId === v.staffId && item.position === v.position && item.roleType === v.roleType)) throw new Error('This staff member already has that position and role type.');
+      commitStaffChange(`Approved ${person.name} assignment to ${v.position}`, () => E.s.staffAssignments.push(v));
+    } else if (request.kind === 'assignment.edit') {
+      const assignment = E.s.staffAssignments.find(item => item.id === request.targetId);
+      const person = E.s.staff.find(record => record.id === v.staffId && record.status !== 'Deleted');
+      if (!assignment || !person) throw new Error('The assignment or staff member no longer exists.');
+      if (E.s.staffAssignments.some(item => item.id !== assignment.id && item.staffId === v.staffId && item.position === v.position && item.roleType === v.roleType)) throw new Error('This staff member already has that position and role type.');
+      commitStaffChange(`Approved assignment update for ${person.name}`, () => Object.assign(assignment, v));
+    } else if (request.kind === 'staff.edit') {
+      const person = E.s.staff.find(record => record.id === request.targetId && record.status !== 'Deleted');
+      if (!person) throw new Error('The staff member no longer exists.');
+      if (E.s.staff.some(record => record.id !== person.id && record.name.toLowerCase() === v.name.toLowerCase())) throw new Error('A staff member with that name already exists.');
+      const primary = E.s.staffAssignments.find(item => item.staffId === person.id && item.roleType === 'Primary');
+      if (primary && E.s.staffAssignments.some(item => item.id !== primary.id && item.staffId === person.id && item.position === v.role && item.roleType === 'Primary')) throw new Error('That primary role assignment already exists.');
+      commitStaffChange(`Approved profile update for ${person.name}`, () => {
+        Object.assign(person, v);
+        if (primary) Object.assign(primary, { position: v.role, department: staffDepartment(v.role) });
+        else E.s.staffAssignments.push({ id: E.id('ASN'), staffId: person.id, position: v.role, organization: 'Unassigned', department: staffDepartment(v.role), roleType: 'Primary', status: person.status });
+      });
+    } else if (request.kind === 'staff.delete') {
+      const person = E.s.staff.find(record => record.id === request.targetId);
+      if (!person || person.status === 'Deleted') throw new Error('The staff member no longer exists.');
+      commitStaffChange(`Approved deletion of ${person.name}`, () => {
+        person.status = 'Deleted';
+        E.s.staffAssignments.filter(item => item.staffId === person.id).forEach(item => { item.status = 'Inactive'; });
+      });
+    } else {
+      throw new Error('Unknown staff change request.');
+    }
+    request.status = 'Approved';
+    request.decidedBy = E.role;
+    request.decidedAt = E.s.date;
+    request.note = note;
+    E.log('STAFF CHECK', request.id, `Approved by ${E.role}${note ? ': ' + note : ''}`);
+    return request;
+  }
 
   const TONE = {
     ok: ['Paid', 'Active', 'Approved', 'Activated', 'Success', 'Verified', 'Customer-Owned', 'Closed', 'Processed', 'Sent', 'Matched', 'Pass', 'Resolved', 'Issued', 'Fully Paid', 'Signed'],
@@ -135,16 +397,24 @@
   }
 
   /* ---------- dialog forms ---------- */
-  function openForm({ title, intro, fields, submit = 'Save', onSubmit }) {
+  function openForm({ title, intro, fields, submit = 'Save', onSubmit, grid = false, sectionTitle = '', staffForm = false, registerForm = false }) {
     const d = $('#dlg');
+    d.classList.toggle('wide', grid);
+    d.classList.toggle('staff-form', staffForm);
+    d.classList.toggle('register-form', registerForm);
+    if (grid) d.addEventListener('close', () => d.classList.remove('wide'), { once: true });
     const f = fields.map(x => {
       const id = 'f_' + x.n;
+      if (x.t === 'section') return `<div class="form-section-title">${esc(x.l)}</div>`;
+      if (x.t === 'notice') return `<div class="form-notice">${esc(x.l)}</div>`;
       if (x.t === 'checkbox') {
         return `<div class="fld cb"><label><input type="checkbox" id="${id}" ${x.v ? 'checked' : ''}> <span>${x.l}</span></label></div>`;
       }
       let inp;
       if (x.t === 'select') {
         inp = `<select id="${id}">${x.o.map(([v, l]) => `<option value="${esc(v)}" ${v === x.v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+      } else if (x.t === 'file') {
+        inp = `<input id="${id}" type="file" accept="${esc(x.accept || '.jpg,.jpeg,.png,.pdf')}" ${x.multiple ? 'multiple' : ''}>`;
       } else if (x.t === 'textarea') {
         inp = `<textarea id="${id}" placeholder="${esc(x.p || '')}">${esc(x.v || '')}</textarea>`;
       } else {
@@ -153,23 +423,158 @@
       return `<div class="fld"><label for="${id}">${x.l}</label>${inp}${x.h ? `<div class="h">${x.h}</div>` : ''}</div>`;
     }).join('');
 
-    d.innerHTML = `<form method="dialog"><h2>${title}</h2>${intro ? `<p class="muted small">${intro}</p>` : ''}<div id="ferr"></div>${f}<div class="row" style="justify-content:flex-end;margin-top:6px"><button type="button" class="btn" id="fcancel">Cancel</button><button type="submit" class="btn primary">${submit}</button></div></form>`;
+    d.innerHTML = `<form method="dialog" ${grid ? 'class="form-grid"' : ''}><h2>${title}</h2>${intro ? `<p class="muted small">${intro}</p>` : ''}${sectionTitle ? `<div class="form-section-title">${sectionTitle}</div>` : ''}<div id="ferr"></div>${f}<div class="row" style="justify-content:flex-end;margin-top:6px"><button type="button" class="btn" id="fcancel">Cancel</button><button type="submit" class="btn primary">${submit}</button></div></form>`;
+    const previewUrls = new Map();
+    fields.filter(x => x.t === 'file').forEach(x => {
+      const input = d.querySelector(`#f_${x.n}`);
+      const field = input?.closest('.fld');
+      if (!input || !field) return;
+      const preview = document.createElement('div');
+      preview.className = 'attachment-preview';
+      preview.hidden = true;
+      input.insertAdjacentElement('afterend', preview);
+      input.addEventListener('change', () => {
+        const oldUrl = previewUrls.get(x.n);
+        if (oldUrl) URL.revokeObjectURL(oldUrl);
+        previewUrls.delete(x.n);
+        preview.replaceChildren();
+        const file = input.files?.[0];
+        if (!file) {
+          preview.hidden = true;
+          return;
+        }
+        const url = URL.createObjectURL(file);
+        previewUrls.set(x.n, url);
+        preview.hidden = false;
+        if (file.type.startsWith('image/') || /\.(jpe?g|png)$/i.test(file.name)) {
+          const image = document.createElement('img');
+          image.src = url;
+          image.alt = `Preview of ${file.name}`;
+          preview.append(image);
+        } else if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+          const pdf = document.createElement('object');
+          pdf.data = url;
+          pdf.type = 'application/pdf';
+          pdf.setAttribute('aria-label', `Preview of ${file.name}`);
+          const fallback = document.createElement('span');
+          fallback.textContent = 'Your browser cannot display this PDF inline. Use the download link below to view it.';
+          pdf.append(fallback);
+          preview.append(pdf);
+        }
+        const link = document.createElement('a');
+        link.href = url;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.textContent = `Open ${file.name}`;
+        preview.append(link);
+        if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+          const download = document.createElement('a');
+          download.href = url;
+          download.download = file.name;
+          download.textContent = `Download ${file.name}`;
+          preview.append(download);
+        }
+      });
+    });
+    d.addEventListener('close', () => {
+      previewUrls.forEach(url => URL.revokeObjectURL(url));
+      previewUrls.clear();
+    }, { once: true });
+    if (registerForm) {
+      const idType = d.querySelector('#f_idType');
+      const idNumber = d.querySelector('#f_idNo');
+      const front = d.querySelector('#f_idFront')?.closest('.fld');
+      const back = d.querySelector('#f_idBack')?.closest('.fld');
+      const updateIdentityFields = () => {
+        const passport = idType?.value === 'Passport';
+        const idHints = {
+          'National ID': 'National ID: 7 or 8 digits.',
+          Passport: 'Passport: 6 to 9 letters and digits.',
+          'Alien ID': 'Alien ID: 6 to 9 digits.',
+          'Military ID': 'Military ID: 6 to 12 letters and digits.'
+        };
+        const hint = idNumber?.closest('.fld')?.querySelector('.h');
+        if (hint) hint.textContent = idHints[idType?.value] || '';
+        if (front) front.querySelector('label').textContent = passport ? 'Passport photo page' : 'Identity document, front';
+        if (back) back.hidden = passport;
+      };
+      idType?.addEventListener('change', updateIdentityFields);
+      updateIdentityFields();
+    }
     d.querySelector('#fcancel').onclick = () => d.close();
-    d.querySelector('form').onsubmit = ev => {
+    d.querySelector('form').onsubmit = async ev => {
       ev.preventDefault();
+      const formSubmit = d.querySelector('form button[type="submit"]');
+      if (formSubmit) formSubmit.disabled = true;
       const v = {};
       fields.forEach(x => {
         const el = d.querySelector('#f_' + x.n);
-        v[x.n] = x.t === 'checkbox' ? el.checked : el.value;
+        if (x.t === 'section' || x.t === 'notice') return;
+        v[x.n] = x.t === 'checkbox' ? el.checked : x.t === 'file' ? el.files[0] || null : el.value;
       });
       try {
-        const msg = onSubmit(v);
+        const msg = await onSubmit(v);
         d.close();
         save();
         render();
         if (msg) toast(msg);
+        // Registration creates the customer record; continue directly into loan
+        // setup so the agent can choose a product and complete the application.
+        if (ui.customerForApplication && E.can('app.create')) H.newApp();
       } catch (e) {
-        d.querySelector('#ferr').innerHTML = `<div class="err">${esc(e.message)}</div>`;
+        if (formSubmit) formSubmit.disabled = false;
+        const duplicateMatch = /Possible duplicate of ([A-Z]+-\d+) \((.*?)\)\./.exec(e.message || '');
+        const existing = duplicateMatch && E.s.customers.find(customer => customer.id === duplicateMatch[1]);
+        if (existing) {
+          const documents = existing.kyc?.documents || {};
+          const docName = doc => doc?.name || 'Not recorded';
+          const docLink = (label, doc) => doc?.storageKey
+            ? `<button type="button" class="link small" data-act="viewCustomerAttachment" data-key="${esc(doc.storageKey)}" data-name="${esc(doc.name)}">View ${esc(label)}</button>`
+            : esc(docName(doc));
+          const apps = E.s.apps.filter(app => app.customerId === existing.id);
+          d.querySelector('#ferr').innerHTML = `<section class="duplicate-profile" aria-label="Existing customer profile">
+            <div class="duplicate-profile-heading"><strong>Customer already registered</strong><span>${esc(existing.id)}</span></div>
+            <p>This customer matches an existing profile. Review it below instead of creating a duplicate.</p>
+            <dl>
+              <dt>Full name</dt><dd>${esc(existing.name)}</dd>
+              <dt>Identity</dt><dd>${esc(existing.idType || 'National ID')} · ${esc(existing.idNo)}</dd>
+              <dt>Mobile</dt><dd>${esc(existing.phone)}</dd>
+              <dt>Date of birth</dt><dd>${esc(existing.dob || 'Not recorded')}</dd>
+              <dt>Address</dt><dd>${esc([existing.address, existing.county].filter(Boolean).join(', ') || 'Not recorded')}</dd>
+              <dt>Employment</dt><dd>${esc([existing.employment?.position, existing.employment?.name].filter(Boolean).join(' · ') || 'Not recorded')}</dd>
+              <dt>KYC status</dt><dd>${esc(existing.kyc?.status || 'Pending')}</dd>
+              <dt>Identity front</dt><dd>${docLink('identity front', documents.idFront)}</dd>
+              ${documents.idBack ? `<dt>Identity back</dt><dd>${docLink('identity back', documents.idBack)}</dd>` : ''}
+              <dt>Customer photo</dt><dd>${docLink('customer photo', documents.photo)}</dd>
+              ${documents.proofAddress ? `<dt>Proof of address</dt><dd>${docLink('proof of address', documents.proofAddress)}</dd>` : ''}
+              <dt>Applications</dt><dd>${apps.length ? apps.map(app => `${esc(app.ref)} (${esc(app.status)})`).join(', ') : 'None yet'}</dd>
+            </dl>
+          </section>`;
+          const submitButton = d.querySelector('button[type="submit"]');
+          const restoreRegister = () => {
+            submitButton.disabled = false;
+            submitButton.type = 'submit';
+            submitButton.textContent = 'Register';
+            submitButton.onclick = null;
+            d.querySelector('#ferr').replaceChildren();
+          };
+          if (E.can('app.create') && E.role === 'Sales Agent') {
+            submitButton.type = 'button';
+            submitButton.textContent = 'Start application for this customer';
+            submitButton.onclick = () => {
+              ui.customerForApplication = existing.id;
+              d.close();
+              H.newApp();
+            };
+          } else {
+            submitButton.disabled = true;
+            submitButton.textContent = 'Customer already registered';
+          }
+          d.querySelector('form').addEventListener('input', restoreRegister, { once: true });
+          d.querySelector('form').addEventListener('change', restoreRegister, { once: true });
+        } else {
+          d.querySelector('#ferr').innerHTML = `<div class="err">${esc(e.message)}</div>`;
+        }
         save();
       }
     };
@@ -188,17 +593,20 @@
     ['collections', 'Collections'],
     ['catalogue', 'Catalogue'],
     ['inventory', 'Inventory'],
+    ['staff', 'Staff management'],
+    ['systemConfig', 'System Configuration'],
     ['roles', 'Roles and access'],
     ['audit', 'Audit log'],
-    ['uat', 'UAT tests']
   ];
 
   function counts() {
-    const s = E.stats();
+    const customerId = myCust();
+    const leases = E.s.leases.filter(l => !customerId || l.customerId === customerId);
     return {
-      applications: E.s.apps.filter(a => ['Submitted', 'Under Review', 'Agreement Pending', 'Ready for Handover'].includes(a.status)).length,
-      payments: s.exceptions,
-      collections: s.openTasks
+      applications: E.s.apps.filter(a => !customerId || a.customerId === customerId).length,
+      leases: leases.length,
+      payments: E.s.payments.filter(p => !customerId || p.customerId === customerId).length,
+      collections: E.s.tasks.filter(t => t.status !== 'Resolved' && (!customerId || leases.some(l => l.id === t.leaseId))).length
     };
   }
 
@@ -210,67 +618,127 @@
     collections: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/>',
     catalogue: '<path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1"/>',
     inventory: '<path d="M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"/>',
+    staff: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.5 2.5-6 6-6s6 2.5 6 6M16 5a3 3 0 0 1 0 6M18 14c2 .7 3 2.5 3 5"/>',
     roles: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
     audit: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9zM9 12h6M9 16h6"/>',
-    uat: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 12l3 3 5-6"/>'
+    systemConfig: '<path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="17" r="2"/>',
   };
 
   const svg = p => `<svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
 
   function renderShell() {
-    const c = counts(), st = E.stats();
-    $('#topbar').innerHTML = `<button class="brand" data-act="nav" data-id="overview" aria-label="Spectrum Credit overview">
-      <div class="brand-mark">${svg('<rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M10 18h4"/>')}</div>
-      <div class="brand-copy">
-        <div class="brand-name"><span>Spectrum</span><b>CREDIT</b></div>
-        <div class="brand-subtitle">Phone leasing and installments, Kenya</div>
-      </div>
-    </button>
+    const c = counts();
+    const activeCustomer = E.role === 'Customer' && myCust() ? E.cust(myCust()) : null;
+    const activeStaff = activeCustomer ? null : E.s.staff.find(person => person.role === E.role && person.status === 'Active');
+    const displayName = activeCustomer?.name || activeStaff?.name || E.role;
+    const initials = displayName.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join('').toUpperCase();
+    const currentPage = NAV.find(([key]) => key === ui.view || (key === 'leases' && ui.view === 'lease') || (key === 'applications' && ui.view === 'app'));
 
-    <div class="search-box" role="search">
+    $('#sidebarBrand').innerHTML = `<button class="brand" data-act="nav" data-id="overview" aria-label="Spectrum Credit overview">
+      <img class="brand-logo sidebar-logo" src="assets/images/spectrum-credit-logo.png" alt="">
+    </button>`;
+
+    $('#sidebarSearch').innerHTML = `<div class="search-box" role="search">
       ${svg('<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/>')}
       <input id="q" type="search" placeholder="Search applications, leases, customers, IMEI" autocomplete="off" aria-label="Search">
       <div id="sres" class="sres"></div>
-    </div>
+    </div>`;
+
+    $('#topbar').innerHTML = `<div class="breadcrumb"><span>${esc(currentPage?.[1] || 'Workspace')}</span><span class="breadcrumb-divider">·</span><span>Spectrum Credit Limited</span></div>
     <div class="top-actions">
-      <div class="clock-chip" title="Current time on this device">
+      <div class="theme-switch" role="group" aria-label="Color theme">
+        <button type="button" data-act="theme" data-theme="light" aria-label="Use light theme" title="Light theme">${svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/>')}</button>
+        <button type="button" data-act="theme" data-theme="dark" aria-label="Use dark theme" title="Dark theme">${svg('<path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/>')}</button>
+      </div>
+      <div class="clock-chip" aria-label="Current time in Nairobi">
         <span>Now</span><b id="currentTime"></b>
       </div>
-      <button class="date-chip" data-act="dateMenu" title="Move the business date">
-        ${svg('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>')}${fd(E.s.date)}
-      </button>
       <label class="role-chip">
         <span class="user-icon">${svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>')}</span>
-        <span>Acting as</span>
         <select data-act="role" aria-label="Acting as">
           ${ROLES.map(r => `<option ${r === E.role ? 'selected' : ''}>${r}</option>`).join('')}
         </select>
       </label>
-      <button class="icon-button" data-act="reset" title="Reset demo data" aria-label="Reset demo data">
-        ${svg('<path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/>')}
-      </button>
+      <div class="header-profile"><span class="header-avatar" aria-hidden="true">${esc(initials)}</span><span class="header-profile-copy"><b>${esc(displayName)}</b><small>${esc(E.role)}</small></span></div>
+      <button type="button" class="sign-out-button" data-act="signOut">Sign out</button>
     </div>`;
+
+    applyTheme(document.documentElement.dataset.theme || 'light');
 
     const cnt = {
       applications: [c.applications, 'blue'],
-      leases: [st.activeLeases, 'green'],
+      leases: [c.leases, 'green'],
       payments: [c.payments, 'blue'],
       collections: [c.collections, 'blue']
     };
 
     $('#nav').innerHTML =
-      NAV.filter(([k]) => E.role !== 'Customer' || CUSTOMER_VIEWS.includes(k))
+      NAV.filter(([k]) => (E.role !== 'Inventory Officer' || !['applications', 'leases', 'payments', 'collections'].includes(k)) && (k !== 'staff' || ['Super Admin', 'Senior Approver'].includes(E.role)) && (!['systemConfig', 'roles', 'audit'].includes(k) || E.role === 'Super Admin') && (E.role !== 'Customer' || CUSTOMER_VIEWS.includes(k)))
         .map(([k, l]) => {
           const on = ui.view === k || (k === 'leases' && ui.view === 'lease') || (k === 'applications' && ui.view === 'app');
           const n = cnt[k];
           return `<button class="nav-item ${on ? 'selected' : ''}" data-act="nav" data-id="${k}" ${on ? 'aria-current="page"' : ''}>
             <span class="nav-icon">${svg(IC[k])}</span>
             <span>${l}</span>
-            ${n && n[0] ? `<span class="count ${n[1]}">${n[0]}</span>` : ''}
+            ${n ? `<span class="count ${n[1]}" aria-label="${n[0]} ${l.toLowerCase()}">${n[0]}</span>` : ''}
           </button>`;
         })
         .join('') +
       (E.role === 'Sales Agent' ? `<button class="nav-item new-application" data-act="newApp"><span class="plus">+</span><span>New application</span></button>` : '');
+
+    $('#sidebarUser').innerHTML = `<span class="sidebar-user-avatar" aria-hidden="true">${esc(initials)}</span><span class="sidebar-user-copy"><b>${esc(displayName)}</b><small>${esc(E.role)}</small></span>`;
+  }
+
+  function renderLogin() {
+    if (ui.authView === 'forgot') {
+      $('#loginScreen').innerHTML = `<section class="forgot-screen">
+        <section class="login-brand-panel" aria-label="Spectrum Credit">
+          <div class="login-brand-copy">
+            <div class="login-brand-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.png" alt=""></div>
+            <h1>Your lease operations, in one place.</h1>
+            <p>Manage phone-finance applications, active leases, repayments and collections.</p>
+          </div>
+        </section>
+        <section class="forgot-panel"><form class="forgot-form" id="forgotForm">
+          <h1>Reset Password</h1>
+          <p class="forgot-subtitle">Enter your email address to receive a reset link.</p>
+          <label class="forgot-field"><span>Email Address <b aria-hidden="true">*</b></span><input id="resetEmail" type="email" placeholder="you@example.com" autocomplete="email" value="${esc(ui.resetEmail)}" required></label>
+          ${ui.resetNotice ? `<p class="forgot-notice" role="status">${esc(ui.resetNotice)}</p>` : ''}
+          <button class="forgot-submit" type="submit">Send Reset Link</button>
+          <button class="forgot-back" type="button" data-login-act="backToSignIn">Back to Sign In</button>
+        </form></section>
+      </section>`;
+      return;
+    }
+    const mobileLogin = ui.loginMethod === 'mobile';
+    const emailOtpLogin = ui.loginMethod === 'email';
+    const magicLinkLogin = ui.loginMethod === 'magic';
+    $('#loginScreen').innerHTML = `<section class="login-brand-panel" aria-label="Spectrum Credit">
+      <div class="login-brand-copy">
+        <div class="login-brand-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.png" alt=""></div>
+        <h1>Your lease operations, in one place.</h1>
+        <p>Manage phone-finance applications, active leases, repayments and collections.</p>
+      </div>
+    </section>
+    <section class="login-form-panel">
+      <form class="login-form" id="loginForm">
+        <div class="login-mini-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.png" alt=""></div>
+        <h2>Welcome Back</h2>
+        <p class="login-subtitle">Please sign in to your account</p>
+        <div class="login-methods" role="group" aria-label="Choose a sign-in method">
+          <button type="button" class="login-method ${ui.loginMethod === 'password' ? 'active' : ''}" data-login-method="password" aria-pressed="${ui.loginMethod === 'password'}">${svg('<circle cx="18" cy="6" r="3"/><path d="m16 8-9 9v3H4v-3l9-9m-5 5 2 2"/>')}<span>Password</span></button>
+          <button type="button" class="login-method ${ui.loginMethod === 'mobile' ? 'active' : ''}" data-login-method="mobile" aria-pressed="${ui.loginMethod === 'mobile'}">${svg('<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>')}<span>Mobile OTP</span></button>
+          <button type="button" class="login-method ${ui.loginMethod === 'email' ? 'active' : ''}" data-login-method="email" aria-pressed="${ui.loginMethod === 'email'}">${svg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>')}<span>Email OTP</span></button>
+          <button type="button" class="login-method ${ui.loginMethod === 'magic' ? 'active' : ''}" data-login-method="magic" aria-pressed="${ui.loginMethod === 'magic'}">${svg('<path d="M10 13a5 5 0 0 0 7.1 0l3-3A5 5 0 0 0 13 2.9l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.1 0l-3 3A5 5 0 0 0 11 21.1l1.7-1.7"/>')}<span>Magic Link</span></button>
+        </div>
+        <p class="login-method-note" id="loginMethodNote" aria-live="polite">${mobileLogin ? 'Enter the mobile number linked to your account.' : emailOtpLogin || magicLinkLogin ? 'Enter the email address linked to your account.' : ui.loginMethod === 'password' ? '' : 'This sign-in method is not connected yet. Choose Password to sign in.'}</p>
+        ${mobileLogin ? `<label class="login-field"><span>Mobile Number <b aria-hidden="true">*</b></span><input id="loginPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+254 700 000 000" value="${esc(ui.loginPhone)}" required><small class="login-field-hint">We'll send a 6-digit verification code via SMS.</small></label>` : emailOtpLogin || magicLinkLogin ? `<label class="login-field"><span>Email Address <b aria-hidden="true">*</b></span><input id="loginEmail" type="email" placeholder="you@example.com" autocomplete="email" value="${esc(ui.loginEmail)}" required><small class="login-field-hint">${magicLinkLogin ? "We'll email you a secure, one-click sign-in link — no password needed." : 'A one-time code will be emailed to this address.'}</small></label>` : `<label class="login-field"><span>Email Address <b aria-hidden="true">*</b></span><input id="loginEmail" type="email" placeholder="you@example.com" autocomplete="username" required></label>
+        <label class="login-field"><span class="login-password-label"><span>Password <b aria-hidden="true">*</b></span><button type="button" class="login-inline-link" data-login-act="forgot">Forgot password?</button></span><span class="login-password-wrap"><input id="loginPassword" type="password" placeholder="Enter your password" autocomplete="current-password" required><button class="login-password-toggle" type="button" data-login-act="togglePassword" aria-label="Show password">${svg('<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="3"/>')}</button></span></label>`}
+        <p class="login-error" id="loginError" role="alert"></p>
+        <button class="login-submit" type="submit">${magicLinkLogin ? 'Send magic link' : emailOtpLogin ? 'Send email OTP' : mobileLogin ? 'Send OTP' : 'Sign In'}</button>
+        <p class="login-help">Need help? Contact your system administrator or IT support desk.</p>
+      </form>
+    </section>`;
   }
 
   function searchAll(q) {
@@ -311,6 +779,13 @@
   }
 
   function render() {
+    const signedIn = sessionStorage.getItem(AUTH_KEY) === 'signed-in';
+    $('#loginScreen').hidden = signedIn;
+    $('#appShell').hidden = !signedIn;
+    if (!signedIn) {
+      renderLogin();
+      return;
+    }
     renderShell();
     showTime();
     const v = ui.view;
@@ -324,9 +799,10 @@
       collections: vCollections,
       catalogue: vCatalogue,
       inventory: vInventory,
+      staff: vStaff,
       roles: vRoles,
       audit: vAudit,
-      uat: vUat
+      systemConfig: vSystemConfig,
     };
     $('#view').innerHTML = (views[v] || views.overview)();
   }
@@ -376,7 +852,7 @@
         <h1>${esc(d.title)}</h1>
         <p class="intro">${d.intro}</p>
       </div>
-      <div class="updated">${d.side || `Business date<br><b>${fd(E.s.date)}</b>`}</div>
+      ${d.side ? `<div class="updated">${d.side}</div>` : ''}
     </div>
     <div class="metrics">${d.metrics.map(m => `<div class="metric-card"><h2>${m.h}</h2><p class="metric-value ${m.bad ? 'danger' : ''}">${m.v}</p><p class="metric-note ${m.good ? 'positive' : ''}">${m.note || ''}</p></div>`).join('')}</div>
     ${d.rows.map(r => `<div class="lower-grid">${r.map(cardHtml).join('')}</div>`).join('')}`;
@@ -398,32 +874,45 @@
       ...(s.openTasks ? [{ t: `${s.openTasks} collections follow-up task${s.openTasks > 1 ? 's' : ''}`, sub: 'Overdue installments needing contact', chip: 'Open', act: 'nav', id: 'collections' }] : [])
     ];
     const sentence = s.overdueN
-      ? `${s.overdueN} installment${s.overdueN > 1 ? 's are' : ' is'} overdue, worth ${$m(s.overdueAmt)}. ${s.graceN ? `${s.graceN} more ${s.graceN > 1 ? 'are' : 'is'} inside the grace period.` : ''}`
-      : 'Nothing is overdue.';
-    const audit = E.can('audit.view') ? E.s.audit.slice(-6).reverse() : null;
+      ? `${s.overdueN} installment${s.overdueN === 1 ? '' : 's'} overdue, totaling ${$m(s.overdueAmt)}.${s.graceN ? ` ${s.graceN} more ${s.graceN === 1 ? 'is' : 'are'} in the grace period.` : ''}`
+      : s.activeLeases ? 'All active leases are up to date.' : 'There are no active leases yet.';
+    const overviewIntro = s.activeLeases
+      ? `${sentence} ${s.activeLeases} active leases · ${$m(s.outstanding)} outstanding.`
+      : sentence;
+    const audit = E.role === 'Super Admin' ? E.s.audit.slice(-6).reverse() : null;
+    const monthlyActivity = s.monthly.slice(-6).some(m => m.expected || m.collectedInst);
 
     return `<div class="overview-heading">
       <div>
         <p class="eyebrow">Overview</p>
-        <h1>Lease operations</h1>
-        <p class="intro">${sentence} ${s.activeLeases} active leases carry ${$m(s.outstanding)} still to collect.</p>
+        <h1>Portfolio overview</h1>
+        <p class="intro">${overviewIntro}</p>
       </div>
-      <div class="updated">Business date<br><b>${fd(E.s.date)}</b></div>
     </div>
-    <div class="metrics">
-      <div class="metric-card"><h2>Outstanding receivables</h2><p class="metric-value">${$m(s.outstanding)}</p><p class="metric-note">${s.activeLeases} active leases</p></div>
+    <div class="metrics admin-metrics">
+      <div class="metric-card"><h2>Outstanding</h2><p class="metric-value">${$m(s.outstanding)}</p><p class="metric-note">Still to collect</p></div>
+      <div class="metric-card"><h2>Active leases</h2><p class="metric-value">${s.activeLeases}</p><p class="metric-note">Leases in force</p></div>
       <div class="metric-card"><h2>Collected this month</h2><p class="metric-value">${$m(s.collectedMonth)}</p><p class="metric-note positive">Net of reversals</p></div>
       <div class="metric-card"><h2>Overdue</h2><p class="metric-value ${s.overdueAmt ? 'danger' : ''}">${$m(s.overdueAmt)}</p><p class="metric-note ${s.overdueAmt ? '' : 'positive'}">${s.overdueN ? `${s.overdueN} installment${s.overdueN > 1 ? 's' : ''} past grace` : 'Nothing past grace'}</p></div>
-      <div class="metric-card"><h2>Needs attention</h2><p class="metric-value">${attn}</p><p class="metric-note">Decisions, handovers and reconciliation</p></div>
+      <div class="metric-card"><h2>Needs attention</h2><p class="metric-value">${attn}</p><p class="metric-note">Decisions and handovers</p></div>
     </div>
     <div class="lower-grid">
-      <div class="content-card"><div class="card-heading"><h2>Work waiting</h2><span class="role-label">Acting as ${esc(E.role)}</span></div>${work.length ? work.map(w => `<div class="work"><span><button class="link" data-act="${w.act}" data-id="${w.id}">${esc(w.t)}</button><span class="sub">${esc(w.sub)}</span></span>${chip(w.chip)}</div>`).join('') : `<div class="empty-state"><div class="check-circle">${svg('<path d="M5 12l5 5L20 7"/>')}</div><p><strong>All clear.</strong> Nothing is waiting.</p></div>`}</div>
-      <div class="content-card"><div class="card-heading"><h2>Audit activity</h2><span class="role-label">Audit</span></div>${audit ? audit.map(a => `<div class="work"><span><b>${esc(a.action)}</b> <span class="muted">${esc(a.entity)}</span><span class="sub">${esc(a.detail).slice(0, 110)}</span></span><span class="muted small nowrap">${fd(a.date)}</span></div>`).join('') : '<div class="audit-empty">Audit records are visible to Auditors, Compliance and Super Admins.</div>'}</div>
+      <div class="content-card"><div class="card-heading"><h2>Review queue</h2></div>${work.length ? work.map(w => `<div class="work"><span><button class="link" data-act="${w.act}" data-id="${w.id}">${esc(w.t)}</button><span class="sub">${esc(w.sub)}</span></span>${chip(w.chip)}</div>`).join('') : `<div class="empty-state"><p><strong>No items are waiting for review.</strong></p></div>`}</div>
+      <div class="content-card"><div class="card-heading"><h2>Recent audit activity</h2></div>${audit?.length ? audit.map(a => `<div class="work"><span><b>${esc(a.action)}</b> <span class="muted">${esc(a.entity)}</span><span class="sub">${esc(a.detail).slice(0, 110)}</span></span><span class="muted small nowrap">${fd(a.date)}</span></div>`).join('') : `<div class="audit-empty">${audit ? 'Audit events will appear here as your team works.' : 'Audit records are restricted for this role.'}</div>`}</div>
     </div>
     <div class="lower-grid">
-      <div class="content-card"><div class="card-heading"><h2>Expected against collected</h2></div><div class="card-body"><div class="bars">${s.monthly.slice(-6).map(m => `<div><div class="pair"><i class="exp" title="Expected ${$m(m.expected)}" style="height:${(m.expected / mx) * 100}%"></i><i class="col" title="Collected ${$m(m.collectedInst)}" style="height:${(m.collectedInst / mx) * 100}%"></i></div><span>${MON[+m.month.slice(5) - 1]}</span></div>`).join('')}</div><div class="legend"><span><i style="background:var(--line)"></i>Installments falling due</span><span><i style="background:var(--brand)"></i>Cash collected against installments</span></div></div></div>
+      <div class="content-card"><div class="card-heading"><h2>Collections trend</h2></div>${monthlyActivity ? `<div class="card-body"><div class="bars">${s.monthly.slice(-6).map(m => `<div><div class="pair"><i class="exp" title="Expected ${$m(m.expected)}" style="height:${(m.expected / mx) * 100}%"></i><i class="col" title="Collected ${$m(m.collectedInst)}" style="height:${(m.collectedInst / mx) * 100}%"></i></div><span>${MON[+m.month.slice(5) - 1]}</span></div>`).join('')}</div><div class="legend"><span><i style="background:var(--line)"></i>Due</span><span><i style="background:var(--brand)"></i>Collected</span></div></div>` : `<div class="audit-empty">Collection history will appear here once payments are recorded.</div>`}</div>
       <div class="content-card"><div class="card-heading"><h2>Arrears by age</h2></div><table class="t"><tbody>${Object.entries(s.aging).map(([k, v]) => `<tr><td>${k}</td><td class="r">${$m(v)}</td></tr>`).join('')}<tr><td><b>Total overdue</b></td><td class="r"><b>${$m(s.overdueAmt)}</b></td></tr></tbody></table></div>
-    </div>`;
+    </div>
+    <section class="quick-actions" aria-label="Quick actions">
+      <h2>Quick actions</h2>
+      <div class="quick-action-list">
+        <button type="button" class="quick-action primary" data-act="nav" data-id="applications">Review applications</button>
+        <button type="button" class="quick-action" data-act="nav" data-id="leases">Manage leases</button>
+        <button type="button" class="quick-action" data-act="nav" data-id="payments">View payments</button>
+        <button type="button" class="quick-action" data-act="nav" data-id="collections">Collections</button>
+      </div>
+    </section>`;
   }
 
   function vOverview() {
@@ -505,10 +994,9 @@
     const T = E.s.date,
       m = T.slice(0, 7),
       all = E.salesByAgent(),
-      names = ['All agents', ...E.s.settings.agents, 'Customer self-service'],
-      who = names.includes(ui.agent) ? ui.agent : 'All agents';
-    const R = who === 'All agents' ? all : all.filter(r => r.agent === who),
-      mine = a => who === 'All agents' || a.agent === who,
+      who = 'All agents';
+    const R = all,
+      mine = () => true,
       sum = k => R.reduce((s, r) => s + r[k], 0);
     const conv = sum('submitted') ? Math.round((sum('activated') / sum('submitted')) * 100) : 0,
       subM = E.s.apps.filter(a => a.submittedAt && a.submittedAt.startsWith(m) && mine(a)).length,
@@ -521,12 +1009,11 @@
       return d ? d.reason : '';
     };
     const out = allDecisions().filter(d => mine(d.app) && ['Approved', 'Rejected', 'More Information Required', 'On Hold'].includes(d.outcome)).slice(0, 6);
-    const pick = `<label class="muted small">Viewing<br><select data-act="pickAgent" style="width:auto;margin-top:4px">${names.map(n => `<option ${n === who ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
     const pc = r => (r.conversion == null ? '<span class="muted">n/a</span>' : r.conversion + '%');
     return {
       eyebrow: 'Sales',
       title: who === 'All agents' ? 'Sales performance' : who,
-      side: pick,
+      side: '',
       intro: `${plural(sum('submitted'), 'application has', 'applications have')} been submitted, ${plural(pend.length, 'is', 'are')} held up by missing documents. Conversion is the share of submitted applications that reached handover.`,
       metrics: [
         { h: 'Applications started', v: sum('started'), note: who === 'All agents' ? `By ${E.s.settings.agents.length} agents and self-service` : 'By this agent' },
@@ -614,7 +1101,6 @@
         extra: btn('stk', 'Pay now', { sm: 1, cls: 'primary', d: { app: L.appId, purpose: 'installment', inst: i.id } })
       });
     }
-    const pick = `<label class="muted small">Viewing as<br><select data-act="pickCust" style="width:auto;margin-top:4px">${E.s.customers.map(x => `<option value="${x.id}" ${x.id === cid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`;
     const dd = nx ? D.diff(nx.i.due, E.s.date) : 0,
       dueTxt = nx
         ? `${$m(E.instOutstanding(nx.L, nx.i))}, ${dd < 0 ? -dd + ' days late' : dd === 0 ? 'due today' : 'in ' + dd + ' days'}`
@@ -633,7 +1119,6 @@
     return {
       eyebrow: 'My account',
       title: `Hello, ${c.name.split(' ')[0]}`,
-      side: pick,
       intro: live.length
         ? `You owe ${$m(owed)} across ${plural(live.length, 'phone', 'phones')}. You only see your own applications, leases and payments here.`
         : 'You only see your own applications, leases and payments here.',
@@ -1038,10 +1523,7 @@
   }
 
   function dAudit() {
-    const T = E.s.date,
-      au = E.s.audit,
-      access = au.filter(a => a.kind === 'SECURITY' || a.action === 'PERMISSIONS'),
-      cons = E.s.customers.filter(c => c.consent && c.consent.given),
+    const cons = E.s.customers.filter(c => c.consent && c.consent.given),
       dec = allDecisions(),
       rs = E.reviewStats();
     const quar = E.s.payments.filter(p => p.status === 'Quarantined'),
@@ -1052,28 +1534,17 @@
       ...E.reversals().map(e => ({ t: `Reversal on ${e.leaseId}`, sub: `${fd(e.date)}. ${e.reason}`, chip: 'Reversed', act: 'openLease', id: e.leaseId })),
       ...adj.map(x => ({ t: `${x.type} of ${$m(x.amount)} on ${x.leaseId}`, sub: `${x.reason}. Requested by ${x.requestedBy}${x.decidedBy ? ', decided by ' + x.decidedBy : ''}`, chip: x.status, act: 'openLease', id: x.leaseId }))
     ];
-    const row = a => ({
-      t: `${a.action}: ${a.entity}`,
-      sub: `${a.actor}, ${fd(a.date)}. ${a.detail}`.slice(0, 160),
-      chip: a.kind === 'SECURITY' ? 'Rejected' : a.kind === 'WARN' ? 'Pending' : '',
-      act: 'nav',
-      id: 'audit'
-    });
     return {
-      eyebrow: E.role === 'Auditor' ? 'Audit' : 'Compliance',
+      eyebrow: E.role === 'Auditor' ? 'Assurance' : 'Compliance',
       title: 'Assurance desk',
-      intro: 'Read-only view of what happened, who did it and when. Audit records are append-only and nobody can edit them.',
+      intro: 'Read-only view of customer consent, application decisions and operational exceptions.',
       metrics: [
-        { h: 'Audit trail', v: au.length, note: `${au.filter(a => a.date === T).length} entries today` },
-        { h: 'Access events', v: access.length, note: `${access.filter(a => a.kind === 'SECURITY').length} refused, ${access.filter(a => a.action === 'PERMISSIONS').length} permission changes`, bad: access.filter(a => a.kind === 'SECURITY').length },
         { h: 'Consent records', v: `${cons.length} of ${E.s.customers.length}`, note: 'Customers with recorded consent', good: cons.length === E.s.customers.length },
-        { h: 'Exceptions', v: exc.length, note: 'Overrides, holds, reversals, adjustments', bad: exc.length }
+        { h: 'Exceptions', v: exc.length, note: 'Holds, quarantines, reversals and adjustments', bad: exc.length },
+        { h: 'Quarantined payments', v: quar.length, note: 'Require finance review', bad: quar.length },
+        { h: 'Application decisions', v: dec.length, note: 'Recorded approval decisions' }
       ],
       rows: [
-        [
-          { title: 'Audit trail', label: 'Latest', rows: au.slice(-8).reverse().map(row), emptyText: 'Nothing recorded yet.' },
-          { title: 'Access events', label: 'Security', rows: access.slice(-8).reverse().map(row), empty: 'No refused actions or permission changes.' }
-        ],
         [
           {
             title: 'Consent records',
@@ -1087,7 +1558,10 @@
             emptyText: 'No decisions yet.'
           }
         ],
-        [{ title: 'Exceptions', label: 'Review', rows: exc.slice(0, 10), empty: 'No exceptions.' }]
+        [
+          { title: 'Exceptions', label: 'Review', rows: exc.slice(0, 10), empty: 'No exceptions.' },
+          { title: 'Finance adjustments', label: 'Maker-checker', rows: adj.slice().reverse().slice(0, 8).map(x => ({ t: `${x.type} of ${$m(x.amount)} on ${x.leaseId}`, sub: `${x.status}. Requested by ${x.requestedBy}${x.decidedBy ? ', decided by ' + x.decidedBy : ''}`, chip: x.status, act: 'openLease', id: x.leaseId })), empty: 'No finance adjustments.' }
+        ]
       ]
     };
   }
@@ -1110,13 +1584,33 @@
   function vApps() {
     const list = E.s.apps.filter(a => (ui.appFilter === 'All' || a.status === ui.appFilter) && (!myCust() || a.customerId === myCust())).slice().reverse();
     const statuses = ['All', ...new Set(E.s.apps.map(a => a.status))];
-    return `<div class="ph"><div><h1>Applications</h1><p class="lede" style="margin:0">Each one moves through review, approval, agreement, deposit and handover. Switch roles at the top to do each step.</p></div><div class="row">${btn('newCust', 'Register customer', { off: !E.can('customer.register') })}${btn('newApp', 'New application', { cls: 'primary', off: !E.can('app.create') })}</div></div>
+    const salesActions = E.role === 'Sales Agent'
+      ? `<div class="row">${btn('newCust', 'Register customer', { off: !E.can('customer.register') })}${btn('newApp', 'New application', { cls: 'primary', off: !E.can('app.create') })}</div>`
+      : '';
+    const customerFiles = E.role === 'Sales Agent' || E.can('kyc.verify')
+      ? E.s.customers.slice().reverse().slice(0, 20).map(customer => {
+          const documents = customer.kyc?.documents || {};
+          const slots = [
+            ['idFront', 'Identity front', '.jpg,.jpeg,.png,.pdf'], ['idBack', 'Identity back', '.jpg,.jpeg,.png,.pdf'],
+            ['photo', 'Customer photo', '.jpg,.jpeg,.png'], ['proofAddress', 'Proof of address', '.jpg,.jpeg,.png,.pdf']
+          ].filter(([slot]) => !(slot === 'idBack' && customer.idType === 'Passport'));
+          const files = slots.map(([slot, label, accept]) => {
+            const file = documents[slot];
+            const view = file?.storageKey ? `<button type="button" class="link small" data-act="viewCustomerAttachment" data-key="${esc(file.storageKey)}" data-name="${esc(file.name)}">View ${esc(label.toLowerCase())}</button>` : '';
+            const upload = `<label class="btn sm attachment-upload">${file ? 'Re-attach' : 'Attach'} ${esc(label.toLowerCase())}<input type="file" data-customer-file="${slot}" data-customer-id="${esc(customer.id)}" accept="${accept}"></label>`;
+            return `<span class="customer-file-action">${view}${upload}</span>`;
+          }).join(' ');
+          return `<tr><td><b>${esc(customer.name)}</b><br><span class="muted small">${esc(customer.id)} · ${esc(customer.phone)}</span></td><td><div class="customer-file-list">${files}</div></td><td>${chip(customer.kyc?.status || 'Pending')}</td></tr>`;
+        }).join('')
+      : '';
+    const customerFilesPanel = customerFiles ? `<div class="panel flat scroll" style="margin-top:14px"><h2>Customer KYC attachments</h2><table class="t"><thead><tr><th>Customer</th><th>Attachments</th><th>Status</th></tr></thead><tbody>${customerFiles}</tbody></table></div>` : '';
+    return `<div class="ph"><div><h1>Applications</h1><p class="lede" style="margin:0">Each one moves through review, approval, agreement, deposit and handover. Switch roles at the top to do each step.</p></div>${salesActions}</div>
     <div style="margin-top:14px">${queueHtml()}</div>
     <div class="ph" style="margin-top:6px"><h2>All applications</h2><label class="muted small">Show <select data-act="appFilter" style="width:auto">${statuses.map(s => `<option ${s === ui.appFilter ? 'selected' : ''}>${s}</option>`).join('')}</select></label></div>
     <div class="panel flat scroll"><table class="t"><thead><tr><th>Reference</th><th>Customer</th><th>Phone and term</th><th>Status</th><th>Started</th></tr></thead><tbody>${list.map(a => {
       const p = E.pricing(a.pricingId);
       return `<tr class="click" data-act="openApp" data-id="${a.id}"><td><b>${a.ref}</b></td><td>${esc(custName(a.customerId))}</td><td>${esc(prodName(p.productId))}, ${p.months} months</td><td>${chip(a.status)}</td><td>${fd(a.createdAt)}</td></tr>`;
-    }).join('') || `<tr><td colspan="5" class="empty">No applications yet.</td></tr>`}</tbody></table></div>`;
+    }).join('') || `<tr><td colspan="5" class="empty">No applications yet.</td></tr>`}</tbody></table></div>${customerFilesPanel}`;
   }
 
   function waiting(a) {
@@ -1210,6 +1704,13 @@
           `<li><span>${l}${a.docs[k] ? `<br><span class="muted small">${esc(a.docs[k].name)}, ${a.docs[k].sizeKB} KB</span>` : ''}</span>${a.docs[k] ? chip('Received') : ['Draft', 'More Information Required'].includes(a.status) && E.can('app.create') ? `<input type="file" data-doc="${k}" accept=".pdf,.jpg,.jpeg,.png" style="width:auto;max-width:210px;border:0;padding:0">` : '<span class="muted small">Missing</span>'}</li>`
       )
       .join('');
+    const customerKycDocs = [
+      ['Identity front', c.kyc?.documents?.idFront],
+      ['Identity back', c.kyc?.documents?.idBack],
+      ['Customer photo', c.kyc?.documents?.photo],
+      ['Proof of address', c.kyc?.documents?.proofAddress]
+    ].filter(([, file]) => file);
+    const customerKycPanel = customerKycDocs.length ? `<div class="panel"><h2>Customer KYC attachments</h2><ul class="plain">${customerKycDocs.map(([label, file]) => `<li><span>${esc(label)}<br><span class="muted small">${esc(file.name)}</span></span>${file.storageKey ? `<button type="button" class="link small" data-act="viewCustomerAttachment" data-key="${esc(file.storageKey)}" data-name="${esc(file.name)}">View attachment</button>` : '<span class="muted small">Preview unavailable for earlier upload</span>'}</li>`).join('')}</ul></div>` : '';
     let act = '';
     const rev = ['Submitted', 'Under Review'].includes(a.status);
     if (['Draft', 'More Information Required'].includes(a.status)) {
@@ -1271,21 +1772,100 @@
     </div><div>
       <div class="panel"><h2>Review checks</h2><dl class="kv"><dt>Identity (KYC)</dt><dd>${chip(c.kyc.status)}${c.kyc.note ? `<br><span class="muted small">${esc(c.kyc.by)}: ${esc(c.kyc.note)}</span>` : ''}</dd><dt>Documents verified</dt><dd>${rv ? chip(rv.documents ? 'Pass' : 'Failed') : '<span class="muted">Not yet</span>'}</dd><dt>Lease terms verified</dt><dd>${rv ? chip(rv.terms ? 'Pass' : 'Failed') : '<span class="muted">Not yet</span>'}</dd><dt>Credit assessment</dt><dd>${a.assessment ? (risk ? `${chip(a.assessment.recommendation === 'Approve' ? 'Pass' : a.assessment.recommendation === 'Refer' ? 'Refer' : 'Failed')} score ${a.assessment.score}` : 'Recorded. Details are restricted') : '<span class="muted">Not recorded</span>'}</dd><dt>Decision level</dt><dd>${E.requiredApprover(a)}${a.escalation ? `<br><span class="muted small">Escalated to ${a.escalation.to}: ${esc(a.escalation.reason)}</span>` : ''}</dd>${a.queue && rev ? `<dt>Review due</dt><dd>${fd(a.queue.due)}</dd>` : ''}<dt>Customer</dt><dd>${c.id}, ${esc(c.phone)}</dd><dt>Phone reserved</dt><dd>${dev ? `IMEI ${dev.imei}` : '<span class="muted">None yet</span>'}</dd>${a.expiresAt && ['Agreement Pending', 'Deposit Pending'].includes(a.status) ? `<dt>Reservation ends</dt><dd>${fd(a.expiresAt)}</dd>` : ''}</dl></div>
       ${decisionsPanel(a)}
+      ${customerKycPanel}
       <div class="panel"><h2>Documents</h2><ul class="plain">${docs}</ul></div>
       <div class="panel"><h2>History</h2><ul class="tl">${a.history.slice().reverse().map(h => `<li><b>${h.to}</b> <span class="muted small">${fd(h.date)}, ${esc(h.by)}</span>${h.note ? `<br><span class="small">${esc(h.note)}</span>` : ''}</li>`).join('')}</ul></div>
     </div></div>`;
   }
 
+  function vSystemConfig() {
+    if (E.role !== 'Super Admin') return `<h1>System Configuration</h1><div class="note warn">Only a Super Admin can view or change system configuration.</div>`;
+    const S = E.s.systemConfig;
+    const field = (label, id, value, type = 'text', extra = '') => `<label class="sys-field"><span>${label}</span><input id="${id}" type="${type}" value="${esc(value)}" ${extra}></label>`;
+    const select = (label, id, value, options) => `<label class="sys-field"><span>${label}</span><select id="${id}">${options.map(option => `<option ${option === value ? 'selected' : ''}>${esc(option)}</option>`).join('')}</select></label>`;
+    const auditRows = E.s.systemConfigAudit.slice().reverse().map(event => `<tr><td class="nowrap">${esc(new Date(event.timestamp).toLocaleString('en-GB'))}</td><td>${esc(event.event)}</td><td><b>${esc(event.reference)}</b></td><td>${esc(event.details)}</td><td>${esc(event.performedBy)}</td></tr>`).join('');
+    return `<div class="sys-page-head"><div><h1>System Configuration</h1><p class="lede" style="margin:4px 0 0">Super Admin controls for core platform settings and operational defaults.</p></div><span class="chip warn">♙ Super Admin Only</span></div>
+      <section class="panel flat sys-panel"><div class="sys-panel-head"><h2>${svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>')} Core system settings</h2></div><div class="sys-panel-body">
+        <div class="sys-grid">${field('Organisation name', 'sysOrganization', S.organizationName)}${select('Default currency', 'sysCurrency', S.currency, ['KES — Kenyan Shilling', 'USD — US Dollar', 'EUR — Euro', 'GBP — Pound Sterling'])}${select('System timezone', 'sysTimezone', S.timezone, ['Africa/Nairobi (EAT)', 'Africa/Kampala (EAT)', 'Africa/Dar_es_Salaam (EAT)', 'UTC'])}${field('Session timeout (minutes)', 'sysSessionTimeout', S.sessionTimeout, 'number', 'min="1" max="1440"')}</div>
+        <div class="sys-subhead">DATABASE CONNECTION</div><div class="sys-info">${svg('<path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/>')} These settings are stored locally for this browser demo. They do not create a live database connection.</div>
+        <div class="sys-grid">${select('Database engine', 'sysDbEngine', S.databaseEngine, ['Browser Local Storage', 'PostgreSQL', 'MySQL', 'SQLite'])}${field('Database name', 'sysDbName', S.databaseName)}${field('Host', 'sysHost', S.host)}${field('Port', 'sysPort', S.port, 'number', 'min="1" max="65535"')}${field('Username', 'sysUsername', S.username)}${select('SSL mode', 'sysSslMode', S.sslMode, ['Disabled', 'Require', 'Verify CA', 'Verify Full'])}</div>
+        <div class="sys-subhead">SECURITY</div><div class="sys-info">${svg('<circle cx="12" cy="8" r="4"/><path d="M5 21v-2a7 7 0 0 1 14 0v2M12 12v4"/>')} Security values are saved as browser-demo settings. Production enforcement requires an authenticated backend.</div>
+        <div class="sys-grid">${field('Minimum password length', 'sysMinPassword', S.minPasswordLength, 'number', 'min="8" max="128"')}${field('Password expiry (days)', 'sysPasswordExpiry', S.passwordExpiryDays, 'number', 'min="0" max="3650"')}<span></span><small class="sys-help">Use 0 to disable expiry.</small>${field('Maximum login attempts', 'sysMaxAttempts', S.maxLoginAttempts, 'number', 'min="1" max="50"')}${field('Account lockout duration (minutes)', 'sysLockout', S.lockoutMinutes, 'number', 'min="1" max="1440"')}${select('Multi-factor authentication', 'sysMfa', S.mfa, ['Disabled', 'Optional', 'Required'])}${select('Audit logging', 'sysAuditLogging', S.auditLogging, ['Enabled', 'Disabled'])}</div>
+        <label class="sys-field sys-ip"><span>IP whitelisting — range access control list</span><textarea id="sysIpWhitelist" placeholder="Example: 192.168.1.10, 10.0.0.0/24">${esc(S.ipWhitelist)}</textarea><small>Enter one IPv4 address or CIDR range per line. Leave empty to allow access from any IP.</small></label>
+        <div class="sys-actions"><button type="button" class="btn primary" data-act="systemConfigSave">▣ Save configuration</button></div>
+      </div></section>
+      <section class="panel flat sys-panel sys-audit"><div class="sys-panel-head"><h2>${svg('<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9zM9 12h6M9 16h6"/>')} System Audit Log</h2><span class="chip blue">${E.s.systemConfigAudit.length} Events</span></div><div class="scroll"><table class="t"><thead><tr><th>Date &amp; Time</th><th>Event</th><th>Reference</th><th>Details</th><th>Performed by</th></tr></thead><tbody>${auditRows || '<tr><td colspan="5" class="empty">No audited events yet.</td></tr>'}</tbody></table></div></section>`;
+  }
+
   function vRoles() {
+    if (E.role !== 'Super Admin') return `<h1>Roles and access</h1><div class="note warn">Only a Super Admin can view or manage roles and access.</div>`;
     const can = E.can('perms.manage'),
       S = E.s.settings;
     return `<div class="ph"><div><h1>Roles and access</h1><p class="lede" style="margin:0">The approved minimum access is the starting point. A Super Admin can grant or remove access, and every change goes to the audit log. The safeguards below cannot be switched off.</p></div>${btn('permReset', 'Reset to approved defaults', { off: !can })}</div>
     ${can ? '' : `<div class="note warn" style="margin:14px 0">You are acting as ${esc(E.role)}. Only a Super Admin can change access. Switch role at the top to edit.</div>`}
-    <div class="panel flat scroll" style="margin-top:14px"><table class="t matrix"><thead><tr><th>Action</th>${ROLES.map(r => `<th class="c">${r}</th>`).join('')}</tr></thead><tbody>${PERM_ROWS.map(([act, label, note]) => `<tr><td>${label}${note ? `<br><span class="muted small">${note}</span>` : ''}</td>${ROLES.map(r => `<td class="c"><input type="checkbox" data-act="perm" data-a="${act}" data-r="${r}" ${E.s.perms[act].includes(r) ? 'checked' : ''} ${can ? '' : 'disabled'} aria-label="${r}: ${label}"></td>`).join('')}</tr>`).join('')}</tbody></table></div>
+    <div class="panel flat scroll" style="margin-top:14px"><table class="t matrix"><thead><tr><th>Action</th>${ROLES.map(r => `<th class="c">${r}</th>`).join('')}</tr></thead><tbody>${PERM_ROWS.map(([act, label, note]) => `<tr><td>${label}${note ? `<br><span class="muted small">${note}</span>` : ''}</td>${ROLES.map(r => `<td class="c"><input type="checkbox" data-act="perm" data-a="${act}" data-r="${r}" ${E.s.perms[act].includes(r) ? 'checked' : ''} ${can && !(act === 'audit.view' && r !== 'Super Admin') ? '' : 'disabled'} aria-label="${r}: ${label}"></td>`).join('')}</tr>`).join('')}</tbody></table></div>
     <div class="three"><div class="panel"><h2>Approval limits</h2><dl class="kv"><dt>Approver</dt><dd>Up to ${$m(S.approverLimit)}</dd><dt>Senior Approver</dt><dd>Up to ${$m(S.seniorLimit)}</dd><dt>Above that</dt><dd>Super Admin</dd></dl><p class="muted small">Measured on the total lease price. Larger applications are escalated.</p>${btn('settings', 'Edit limits', { sm: 1, off: !E.can('settings') })}</div>
     <div class="panel"><h2>Verification service</h2><label class="row"><input type="checkbox" data-act="perm" data-a="kyc.verify" data-r="KYC Service" ${E.s.perms['kyc.verify'].includes('KYC Service') ? 'checked' : ''} ${can ? '' : 'disabled'}> The automated verification service may record KYC results</label></div>
     <div class="panel"><h2>System only</h2><ul class="plain">${SYSTEM_ONLY.map(([t, d]) => `<li><span><b>${t}</b><br><span class="muted small">${d}</span></span>${chip('Locked')}</li>`).join('')}</ul></div></div>
     <div class="panel"><h2>Safeguards that always apply</h2><ul class="plain"><li>Nobody can approve a decision, or authorize an agreement, on an application they created.</li><li>Pricing created by a Product Admin must be activated by someone else, or by a Super Admin.</li><li>An adjustment needs a reason, and a Finance Approver other than the requester must approve it.</li><li>Successful payments cannot be deleted. Mistakes are reversed with a linked entry.</li><li>No one can edit a balance or mark a lease paid by hand.</li><li>Every permission change is audited, and Super Admin always keeps the right to change access.</li></ul></div>`;
+  }
+
+  function systemRolesPanel() {
+    const descriptions = {
+      'Super Admin': 'Full system administration and access control.',
+      'Product Admin': 'Manage phone catalogue, pricing and operating policy.',
+      'Sales Agent': 'Register customers and prepare lease applications.',
+      'Customer': 'Access personal applications, leases and payments.',
+      'Credit/Risk Officer': 'Verify customer information and assess applications.',
+      'Approver': 'Approve applications within the configured limit.',
+      'Senior Approver': 'Approve higher value applications within the senior limit.',
+      'Inventory Officer': 'Register and manage handset inventory and handovers.',
+      'Finance Officer': 'Reconcile payments and manage finance operations.',
+      'Finance Approver': 'Review and approve finance adjustments.',
+      'Collections Officer': 'Contact customers and manage collections follow-ups.',
+      'Auditor': 'Review audit records and operational activity.',
+      'Compliance Officer': 'Review risk, compliance and customer records.'
+    };
+    const rows = ROLES.map(role => {
+      const assigned = (E.s.staffAssignments || []).filter(item => item.position === role && item.status === 'Active').length;
+      const permissionCount = Object.values(E.s.perms).filter(list => list.includes(role)).length;
+      return `<tr><td><b>${esc(role)}</b></td><td>${esc(descriptions[role] || 'System role for controlled application access.')}</td><td>${esc(staffDepartment(role))}</td><td class="r">${assigned}</td><td class="r">${permissionCount}</td><td>${chip('Active')}</td></tr>`;
+    }).join('');
+    const permissionRows = PERM_ROWS.map(([key, label, note]) => {
+      const roles = E.s.perms[key] || [];
+      return `<tr><td><b>${esc(label)}</b></td><td><code>${esc(key)}</code></td><td>${roles.length ? roles.map(role => esc(role)).join(', ') : '<span class="muted">No roles granted</span>'}</td><td>${esc(note || 'Role-based access')}</td></tr>`;
+    }).join('') + SYSTEM_ONLY.map(([label, note]) => `<tr><td><b>${esc(label)}</b></td><td><code>system.only</code></td><td>${chip('Locked')}</td><td>${esc(note)}</td></tr>`).join('');
+    return `<div class="panel flat scroll" style="margin-top:20px"><div class="ph"><div><h2>System Roles</h2><p class="muted small" style="margin:4px 0 0">Built-in roles and their access. Change permissions from Roles and access.</p></div>${btn('nav', 'Manage access', { sm: 1, d: { id: 'roles' } })}</div><table class="t"><thead><tr><th>System role</th><th>Description</th><th>Department</th><th class="r">Active assignments</th><th class="r">Permissions</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="panel flat scroll" style="margin-top:20px"><div class="ph"><div><h2>Permissions Catalog Reference</h2><p class="muted small" style="margin:4px 0 0">Permission keys, descriptions and current role grants. Manage grants from Roles and access.</p></div></div><table class="t"><thead><tr><th>Permission</th><th>Key</th><th>Roles / control</th><th>Notes</th></tr></thead><tbody>${permissionRows}</tbody></table></div>`;
+  }
+
+  function staffPositionsPanel() {
+    const positions = (E.s.staffPositions || []).map(position => `<span style="display:inline-flex;align-items:center;gap:10px;padding:5px 8px 5px 13px;border-radius:999px;background:var(--mute-bg);color:var(--mute);font-weight:700;letter-spacing:.02em">${esc(position.name)}<button type="button" class="btn" data-act="staffPositionRemove" data-id="${esc(position.id)}" aria-label="Remove ${esc(position.name)}" title="Remove position" style="min-width:32px;height:30px;padding:0 9px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:8px">×</button></span>`).join('');
+    return `<div class="panel flat" style="margin-top:20px;padding:0;overflow:hidden"><div style="padding:16px 20px;border-bottom:1px solid var(--line,#dce5ef);display:flex;align-items:center;gap:14px"><h2 style="margin:0">Positions</h2></div><div style="padding:22px 26px 24px"><div style="display:flex;align-items:center;gap:12px;margin-bottom:20px"><input id="staffPositionInput" type="text" aria-label="Add a position" placeholder="Add a position" style="width:min(100%,262px);height:48px;padding:0 12px;border:1px solid var(--line);border-radius:10px;font:inherit;color:var(--ink);background:var(--surface)"><button type="button" class="btn primary" data-act="staffPositionAdd" aria-label="Add position" title="Add position" style="height:48px;min-width:64px;font-size:22px">+</button></div><div style="display:flex;flex-wrap:wrap;gap:10px 12px">${positions || '<span class="muted">No positions yet. Add a position above.</span>'}</div></div></div>`;
+  }
+
+  function makerCheckerPanel() {
+    const approvals = [
+      ...(E.s.adjustments || []).map(request => ({
+        id: request.id, kind: 'adjustment', summary: `${request.type} ${$m(request.amount)} · ${request.leaseId}: ${request.reason}`,
+        submittedBy: request.requestedBy, submittedAt: request.requestedAt, status: request.status, decidedBy: request.decidedBy,
+        reviewAct: 'staffApprovalReview', canReview: E.can('adjust.approve')
+      })),
+      ...(E.s.staffChangeRequests || []).map(request => ({
+        id: request.id, kind: 'staff',
+        typeLabel: ({
+          'staff.add': 'Staff addition', 'staff.delete': 'Staff deletion', 'staff.edit': 'Staff update',
+          'assignment.add': 'Position assignment', 'assignment.edit': 'Assignment update'
+        })[request.kind] || 'Staff change',
+        summary: request.summary,
+        submittedBy: request.submittedBy, submittedAt: request.submittedAt, status: request.status, decidedBy: request.decidedBy,
+        reviewAct: 'staffChangeReview', canReview: E.can('staff.changes.approve')
+      }))
+    ].sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''));
+    const pending = approvals.filter(request => request.status === 'Pending approval');
+    const rows = approvals.map(request => `<tr><td><b>${request.kind === 'staff' ? esc(request.typeLabel) : 'Finance adjustment'}</b><br>${esc(request.summary)}</td><td>${esc(request.submittedBy)}</td><td>${fd(request.submittedAt)}</td><td>${chip(request.status)}${request.decidedBy ? `<br><span class="muted small">Checked by ${esc(request.decidedBy)}</span>` : ''}</td><td>${request.status === 'Pending approval' && request.canReview ? btn(request.reviewAct, 'Review', { sm: 1, d: { id: request.id } }) : ''}</td></tr>`).join('');
+    const inaccessible = pending.some(request => !request.canReview);
+    return `<div class="panel flat scroll" style="margin-top:20px"><div class="ph"><div><h2>Maker-checker approvals</h2><p class="muted small" style="margin:4px 0 0">Staff additions, assignments and deletions need a different checker. Finance adjustments also require separate approval.</p></div><span class="chip ${pending.length ? 'warn' : 'ok'}">${pending.length} Pending</span></div><table class="t"><thead><tr><th>Requested change</th><th>Submitted by</th><th>Submitted</th><th>Status</th><th>Review</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="empty">No approval requests yet.</td></tr>'}</tbody></table>${inaccessible ? `<p class="muted small" style="margin:10px 0 0">Some requests need another reviewer role. Staff changes are reviewed by a Senior Approver; finance adjustments are reviewed by an authorized Finance Approver or Super Admin.</p>` : ''}</div>`;
   }
 
   function leaseChips(L) {
@@ -1387,7 +1967,7 @@
     const phones = pend
       .map(
         p =>
-          `<div class="phone"><p><b>M-PESA prompt on ${esc(p.phone)}</b><br>Pay ${$m(p.amount)} to Spectrum Credit Limited for ${p.purpose} ${esc(p.leaseId)}? Enter your PIN.</p><div class="row">${btn('simPay', 'Enter PIN and pay', { cls: 'primary', sm: 1, d: { id: p.id } })}${btn('simCode', 'Cancel', { sm: 1, d: { id: p.id, code: 1032 } })}${btn('simCode', 'No response', { sm: 1, d: { id: p.id, code: 1037 } })}${btn('simCode', 'Insufficient funds', { sm: 1, d: { id: p.id, code: 1 } })}${btn('simWrong', 'Pay a different amount', { sm: 1, d: { id: p.id } })}${btn('simSpoof', 'Send a forged callback', { sm: 1, d: { id: p.id } })}</div></div>`
+          `<div class="phone"><p><b>M-PESA prompt on ${esc(p.phone)}</b><br>Pay ${$m(p.amount)} to Spectrum Credit Limited for ${p.purpose} ${esc(p.leaseId)}? Enter your PIN.</p><div class="row">${btn('simPay', 'Enter PIN and pay', { cls: 'primary', sm: 1, d: { id: p.id } })}${btn('simCode', 'Cancel', { sm: 1, d: { id: p.id, code: 1032 } })}${btn('simCode', 'No response', { sm: 1, d: { id: p.id, code: 1037 } })}${btn('simCode', 'Insufficient funds', { sm: 1, d: { id: p.id, code: 1 } })}${btn('simWrong', 'Pay a different amount', { sm: 1, d: { id: p.id } })}</div></div>`
 
       )
       .join('');
@@ -1425,38 +2005,140 @@
   }
 
   function vInventory() {
-    const dv = E.s.devices;
+    const statuses = ['All', ...new Set(E.s.devices.map(d => d.status))];
+    const query = ui.inventoryQuery.trim().toLowerCase();
+    const dv = E.s.devices.filter(d => {
+      const a = d.applicationId && E.app(d.applicationId),
+        L = E.s.leases.find(l => l.deviceId === d.id),
+        heldBy = L ? custName(L.customerId) : a ? a.ref : '';
+      return (ui.inventoryFilter === 'All' || d.status === ui.inventoryFilter) &&
+        (!query || [d.imei, prodName(d.productId), d.condition, d.status, heldBy].some(value => String(value || '').toLowerCase().includes(query)));
+    });
     return `<div class="ph"><div><h1>Inventory</h1><p class="lede" style="margin:0">Every handset is tracked by IMEI. A phone is Customer-Owned only after the lease completes.</p></div>${btn('newDevice', 'Register phone', { cls: 'primary', off: !E.can('device.manage') })}</div>
+    <div class="row" style="margin:14px 0;gap:10px;flex-wrap:wrap"><input id="inventorySearch" type="search" value="${esc(ui.inventoryQuery)}" placeholder="Search IMEI, model, condition or status" aria-label="Search inventory" style="width:min(100%,360px)">${btn('inventorySearch', 'Search', { cls: 'primary' })}<label class="muted small">Filter by status <select data-act="inventoryFilter" style="width:auto;margin-left:6px">${statuses.map(status => `<option ${status === ui.inventoryFilter ? 'selected' : ''}>${esc(status)}</option>`).join('')}</select></label></div>
     <div class="panel flat scroll"><table class="t"><thead><tr><th>IMEI</th><th>Model</th><th>Condition</th><th>Status</th><th>Held by</th><th></th></tr></thead><tbody>${dv.map(d => {
       const a = d.applicationId && E.app(d.applicationId);
       const L = E.s.leases.find(l => l.deviceId === d.id);
       return `<tr><td><b>${d.imei}</b></td><td>${esc(prodName(d.productId))}</td><td>${d.condition}</td><td>${chip(d.status)}</td><td>${L ? `<button class="link" data-act="openLease" data-id="${L.id}">${esc(custName(L.customerId))}</button>` : a ? `<button class="link" data-act="openApp" data-id="${a.id}">${a.ref}</button>` : ''}</td><td>${E.can('device.manage') && d.status === 'In Stock' ? btn('quarantine', 'Quarantine', { sm: 1, d: { id: d.id, on: 1 } }) : ''}${E.can('device.manage') && d.status === 'Quarantined' ? btn('quarantine', 'Release', { sm: 1, d: { id: d.id, on: 0 } }) : ''}</td></tr>`;
-    }).join('')}</tbody></table></div>`;
+    }).join('') || '<tr><td colspan="6" class="empty">No inventory matches your search and filter.</td></tr>'}</tbody></table></div>`;
+  }
+
+  function vStaff() {
+    if (E.role === 'Senior Approver' && E.can('staff.changes.approve')) {
+      return `<div class="ph"><div><h1>Staff management</h1><p class="lede" style="margin:0">Review staff change requests. The maker cannot approve their own request.</p></div></div>${makerCheckerPanel()}`;
+    }
+    if (E.role !== 'Super Admin') {
+      return `<h1>Staff management</h1><div class="note warn">Only a Super Admin can manage staff. Switch role at the top to continue.</div>`;
+    }
+    const staff = E.s.staff.slice().sort((a, b) => a.name.localeCompare(b.name));
+    const staffById = id => E.s.staff.find(person => person.id === id);
+    const assignments = E.s.staffAssignments || [];
+    return `<div class="ph"><div><h1>Staff management</h1><p class="lede" style="margin:0">Manage staff names, roles and active status. Changes are recorded in the audit log.</p></div>${btn('staffAdd', 'Add staff member', { cls: 'primary' })}</div>
+    <div class="panel flat scroll"><div class="ph"><div><h2>Position assignments</h2><p class="muted small" style="margin:4px 0 0">Manage employee allocation, assigned positions and branch placement.</p></div>${btn('staffAssignment', 'New assignment', { cls: 'primary', d: { mode: 'new' } })}</div><table class="t"><thead><tr><th>User / Staff member</th><th>Assigned position</th><th>Organization</th><th>Department</th><th>Role type</th><th>Status</th><th>Actions</th></tr></thead><tbody>${assignments.map(assignment => { const person = staffById(assignment.staffId); return person ? `<tr><td><b>${esc(person.name)}</b>${person.email ? `<br><span class="muted small">${esc(person.email)}</span>` : ''}</td><td>${esc(assignment.position)}</td><td>${esc(assignment.organization)}</td><td>${esc(assignment.department)}</td><td>${chip(assignment.roleType)}</td><td>${chip(assignment.status)}</td><td class="nowrap">${btn('staffAssignmentView', 'View', { sm: 1, d: { id: assignment.id } })}${btn('staffAssignment', 'Edit', { sm: 1, d: { id: assignment.id, mode: 'edit' } })}</td></tr>` : ''; }).join('') || '<tr><td colspan="7" class="empty">No position assignments yet.</td></tr>'}</tbody></table></div>${staffPositionsPanel()}
+    <div class="ph" style="margin-top:20px"><div><h2>Staff directory</h2><p class="muted small" style="margin:4px 0 0">Manage staff names, roles and active status.</p></div></div>
+    <div class="panel flat scroll"><table class="t"><thead><tr><th>Name</th><th>System role</th><th>Position</th><th>Branch</th><th>Email</th><th>Phone</th><th>Gender</th><th>Status</th><th></th></tr></thead><tbody>${staff.map(person => {
+      const primary = assignments.find(item => item.staffId === person.id && item.roleType === 'Primary');
+      return `<tr><td><b>${esc(person.name)}</b></td><td>${esc(person.role)}</td><td>${esc(primary?.position || '—')}</td><td>${esc(primary?.organization || '—')}</td><td>${person.email ? esc(person.email) : '<span class="muted">—</span>'}</td><td>${person.phone ? esc(person.phone) : '<span class="muted">—</span>'}</td><td>${person.gender ? esc(person.gender) : '<span class="muted">—</span>'}</td><td>${chip(person.status)}</td><td class="nowrap">${person.status !== 'Deleted' ? btn('staffEdit', 'Edit', { sm: 1, d: { id: person.id } }) + btn('staffToggle', person.status === 'Active' ? 'Deactivate' : 'Activate', { sm: 1, d: { id: person.id } }) + btn('staffDelete', 'Request deletion', { sm: 1, d: { id: person.id } }) : ''}</td></tr>`;
+    }).join('') || '<tr><td colspan="9" class="empty">No staff members yet.</td></tr>'}</tbody></table></div>${makerCheckerPanel()}${systemRolesPanel()}`;
   }
 
   function vAudit() {
-    if (!E.can('audit.view')) {
-      return `<h1>Audit log</h1><div class="note warn">Only Auditors and Super Admins can read the audit log. You are acting as ${esc(E.role)}. Switch role at the top.</div>`;
+    if (E.role !== 'Super Admin') {
+      return `<h1>Audit log</h1><div class="note warn">Only a Super Admin can view the audit log.</div>`;
     }
     const rows = E.s.audit.slice().reverse().filter(a => !ui.secOnly || ['SECURITY', 'WARN'].includes(a.kind)).slice(0, 150);
     return `<div class="ph"><div><h1>Audit log</h1><p class="lede" style="margin:0">Append-only record of who did what and when. Showing the latest ${rows.length}.</p></div><label class="row"><input type="checkbox" data-act="secOnly" ${ui.secOnly ? 'checked' : ''}> Security and warnings only</label></div>
     <div class="panel flat scroll"><table class="t"><thead><tr><th>Business date</th><th>Actor</th><th>Action</th><th>Record</th><th>Detail</th></tr></thead><tbody>${rows.map(a => `<tr><td class="nowrap">${fd(a.date)}</td><td>${esc(a.actor)}</td><td>${a.kind === 'SECURITY' ? chip('Rejected') : a.kind === 'WARN' ? chip('Pending') : ''} ${esc(a.action)}</td><td>${esc(a.entity)}</td><td>${esc(a.detail)}</td></tr>`).join('')}</tbody></table></div>`;
   }
 
-  function vUat() {
-    const res = ui.tests,
-      n = Object.keys(res).length,
-      passed = Object.values(res).filter(r => r.pass).length;
-    return `<div class="ph"><div><h1>UAT test register</h1><p class="lede" style="margin:0">All ${TESTS.length} cases run against a fresh, isolated copy of the engine, so they never touch the demo data you are looking at.</p></div><div class="row"><b>${passed} passed of ${TESTS.length}</b>${n && passed < n ? `<span class="chip bad">${n - passed} failed</span>` : ''}${btn('runAll', 'Run all tests', { cls: 'primary' })}</div></div>
-    <div class="panel flat scroll"><table class="t"><thead><tr><th>Case</th><th>Input</th><th>Expected</th><th>Result</th><th></th></tr></thead><tbody>${TESTS.map(t => {
-      const r = res[t.id];
-      return `<tr><td><b>${t.id}</b><br>${t.title}</td><td>${t.input}</td><td>${t.expected}</td><td>${r ? (r.pass ? chip('Pass') : chip('Failed') + `<br><span class="small">${esc(r.msg)}</span>`) : '<span class="muted">Not run</span>'}</td><td>${btn('runOne', 'Run', { sm: 1, d: { id: t.id } })}</td></tr>`;
-    }).join('')}</tbody></table></div>
-    <div class="panel"><h2>Before production</h2><ul class="plain"><li>All critical payment, duplicate-callback, pricing, deposit and ownership tests pass</li><li>M-PESA reconciliation verified end to end against Safaricom's sandbox (this prototype simulates the provider)</li><li>Business owner signs off the repayment calculations and the late-payment policy</li><li>Backup, recovery, monitoring and support procedures are written and tested</li></ul></div>`;
-  }
-
   /* ---------- Action Handlers ---------- */
   const H = {
+    signOut() {
+      sessionStorage.removeItem(AUTH_KEY);
+      ui.loginMethod = 'password';
+      ui.loginPhone = '';
+      render();
+    },
+    async viewCustomerAttachment(el) {
+      try {
+        const record = await getCustomerAttachment(el.dataset.key);
+        if (!record) return toast('This attachment is no longer available in local storage.', 'bad');
+        const url = URL.createObjectURL(record.blob);
+        const isPdf = record.type === 'application/pdf' || record.name.toLowerCase().endsWith('.pdf');
+        const viewer = document.createElement('dialog');
+        viewer.className = 'attachment-viewer';
+        const form = document.createElement('form');
+        form.method = 'dialog';
+        const heading = document.createElement('div');
+        heading.className = 'attachment-viewer-heading';
+        const title = document.createElement('h2');
+        title.textContent = el.dataset.name || record.name;
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'btn';
+        close.textContent = 'Close';
+        close.onclick = () => viewer.close();
+        heading.append(title, close);
+        const body = document.createElement('div');
+        body.className = 'attachment-viewer-body';
+        if (isPdf) {
+          const pdf = document.createElement('object');
+          pdf.data = url;
+          pdf.type = 'application/pdf';
+          pdf.setAttribute('aria-label', `PDF attachment ${record.name}`);
+          const fallback = document.createElement('p');
+          fallback.textContent = 'Inline PDF viewing is not supported here. Download the file to open it.';
+          pdf.append(fallback);
+          body.append(pdf);
+        } else {
+          const image = document.createElement('img');
+          image.src = url;
+          image.alt = `Attachment ${record.name}`;
+          body.append(image);
+        }
+        const download = document.createElement('a');
+        download.className = 'btn primary';
+        download.href = url;
+        download.download = record.name;
+        download.textContent = `Download ${record.name}`;
+        body.append(download);
+        form.append(heading, body);
+        viewer.append(form);
+        viewer.addEventListener('close', () => {
+          URL.revokeObjectURL(url);
+          viewer.remove();
+        }, { once: true });
+        document.body.append(viewer);
+        viewer.showModal();
+      } catch (error) {
+        toast(`Could not open the attachment: ${error.message}`, 'bad');
+      }
+    },
+    staffPositionAdd() {
+      if (E.role !== 'Super Admin') return toast('Only a Super Admin can manage positions.', 'bad');
+      const input = $('#staffPositionInput');
+      const name = input?.value.trim();
+      if (!name) return toast('Enter a position name.', 'bad');
+      if (REMOVED_STAFF_POSITIONS.has(name.toLowerCase())) return toast('That position is no longer available.', 'bad');
+      if (ROLES.some(role => role.toLowerCase() === name.toLowerCase()) || E.s.staffPositions.some(position => position.name.toLowerCase() === name.toLowerCase())) return toast('That position already exists.', 'bad');
+      E.s.staffPositions.push({ id: E.id('POS'), name, department: 'Operations', description: '', createdBy: E.role, createdAt: E.s.date });
+      E.log('STAFF', 'position catalog', `Added position ${name}`, 'WARN');
+      save();
+      render();
+      toast(`${name} added to the position catalog.`);
+    },
+    staffPositionRemove(el) {
+      if (E.role !== 'Super Admin') return toast('Only a Super Admin can manage positions.', 'bad');
+      const position = E.s.staffPositions.find(item => item.id === el.dataset.id);
+      if (!position) return toast('Position not found.', 'bad');
+      const assigned = E.s.staffAssignments.some(item => item.position === position.name) || E.s.staffChangeRequests.some(request => request.status === 'Pending approval' && request.kind.startsWith('assignment.') && request.payload.position === position.name);
+      if (assigned) return toast('This position is assigned to staff or has an assignment awaiting approval. Remove or update those assignments first.', 'bad');
+      E.s.staffPositions = E.s.staffPositions.filter(item => item.id !== position.id);
+      E.log('STAFF', 'position catalog', `Removed position ${position.name}`, 'WARN');
+      save();
+      render();
+      toast(`${position.name} removed from the position catalog.`);
+    },
     nav(el) {
       ui.view = el.dataset.id;
       ui.appId = ui.leaseId = null;
@@ -1473,9 +2155,8 @@
       if (['app', 'lease'].includes(ui.view)) ui.view = 'overview';
       render();
     },
-    pickAgent(el) {
-      ui.agent = el.value;
-      render();
+    theme(el) {
+      applyTheme(el.dataset.theme, true);
     },
     pickDev(el) {
       ui.devId = el.value;
@@ -1494,27 +2175,26 @@
       d.querySelector('#fclose').onclick = () => d.close();
       d.showModal();
     },
-    pickCust(el) {
-      ui.cust = el.value;
-      render();
-    },
     adv(el) {
       if ($('#dlg').open) $('#dlg').close();
       run(() => E.advanceDays(+el.dataset.n), `Moved on ${el.dataset.n} day${el.dataset.n > 1 ? 's' : ''}. Reminders and overdue checks ran for each day.`);
     },
     reset() {
       if ($('#dlg').open) $('#dlg').close();
-      if (!confirm('Reset to the demo data? Your changes will be lost.')) return;
+      if (!confirm('Clear all application data? This cannot be undone.')) return;
       try {
         localStorage.removeItem(KEY);
       } catch (e) {}
       const r = E.role;
-      E = new Engine(seedDemo());
+      E = new Engine(Engine.blank());
       E.role = r;
+      ensureStaffRecords();
+      ensureSystemConfig();
+      syncStaffPools();
       save();
       ui.view = 'overview';
       render();
-      toast('Demo data restored.');
+      toast('All application data cleared.');
     },
     dateMenu() {
       const d = $('#dlg');
@@ -1524,6 +2204,14 @@
     },
     appFilter(el) {
       ui.appFilter = el.value;
+      render();
+    },
+    inventorySearch() {
+      ui.inventoryQuery = ($('#inventorySearch') || {}).value || '';
+      render();
+    },
+    inventoryFilter(el) {
+      ui.inventoryFilter = el.value;
       render();
     },
     secOnly(el) {
@@ -1543,19 +2231,103 @@
       window.scrollTo(0, 0);
     },
     newCust() {
+      const registeringAgent = E.s.staff.find(person => person.role === E.role && person.status === 'Active')?.name || E.role;
+      const privacyNotice = 'Spectrum Credit Limited collects your name, identity document, mobile number, date of birth, address, county, alternative contact and employment details to assess your application, verify your identity, service your lease and collect payments. We share them only with identity and credit verification providers, M-PESA, and regulators where the law requires. You may ask to see or correct your data, and to withdraw marketing consent at any time. Data needed to service a lease is kept while the lease is active and for the period the law requires after it ends.';
       openForm({
         title: 'Register customer',
+        intro: 'Registering on behalf of a customer. Their consent is recorded with this registration.',
         submit: 'Register',
+        grid: true,
+        registerForm: true,
         fields: [
-          { n: 'name', l: 'Full name' },
-          { n: 'idNo', l: 'National ID number', p: '8 digits' },
-          { n: 'phone', l: 'M-PESA phone number', p: '0712 345 678' },
-          { n: 'dob', l: 'Date of birth', t: 'date' },
-          { n: 'consent', l: 'Customer has consented to their data being processed for this lease', t: 'checkbox' }
+          { n: 'identitySection', l: 'Identity', t: 'section' },
+          { n: 'name', l: 'Full legal name', p: 'As it appears on the identity document' },
+          { n: 'idType', l: 'Identity document', t: 'select', o: [['National ID', 'National ID'], ['Passport', 'Passport'], ['Alien ID', 'Alien ID'], ['Military ID', 'Military ID']], v: 'National ID' },
+          { n: 'idNo', l: 'Document number', p: 'Enter the document number', h: 'National ID: 7 or 8 digits.' },
+          { n: 'dob', l: 'Date of birth', t: 'date', h: 'Required for eligibility.' },
+
+          { n: 'contactSection', l: 'Contact and address', t: 'section' },
+          { n: 'phone', l: 'Primary mobile number', t: 'tel', p: '+254 700 000 000', h: 'This number receives the M-PESA payment prompts.' },
+          { n: 'address', l: 'Residential address', t: 'textarea', p: 'Required' },
+          { n: 'county', l: 'County', t: 'select', o: [['', 'Choose a county'], ...COUNTIES.map(county => [county, county])] },
+
+          { n: 'alternativeSection', l: 'Alternative contact (optional — provide only when justified)', t: 'section' },
+          { n: 'alternativeHelp', l: 'Add one only when there is a reason, such as a customer who is hard to reach. A reason is required when an alternative contact is provided.', t: 'notice' },
+          { n: 'altName', l: 'Name', p: 'Alternative contact name' },
+          { n: 'altRelationship', l: 'Relationship', t: 'select', o: [['', 'Choose relationship'], ['Spouse', 'Spouse'], ['Parent', 'Parent'], ['Sibling', 'Sibling'], ['Employer', 'Employer'], ['Friend', 'Friend'], ['Other', 'Other']] },
+          { n: 'altPhone', l: 'Mobile number', t: 'tel', p: '+254 700 000 000' },
+          { n: 'altEmail', l: 'Email (optional)', t: 'email' },
+          { n: 'altReason', l: 'Why is an alternative contact needed?', t: 'select', o: [['', 'Choose a reason'], ['Often unreachable', 'Customer is often unreachable on the primary number'], ['No fixed address', 'Customer has no fixed address'], ['Next of kin policy', 'Next of kin required by policy'], ['Other', 'Other (explain in the note)']] },
+          { n: 'altNote', l: 'Note (required for Other)', t: 'textarea', p: 'Explain why the alternative contact is needed' },
+
+          { n: 'employmentSection', l: 'Employment or business', t: 'section' },
+          { n: 'employmentType', l: 'How the customer earns a living', t: 'select', o: [['', 'Choose'], ['Salaried employee', 'Salaried employee'], ['Self-employed or business owner', 'Self-employed or business owner'], ['Casual work or mobile-money income', 'Casual work or mobile-money income']] },
+          { n: 'employer', l: 'Employer or business name' },
+          { n: 'position', l: 'Position or role' },
+          { n: 'months', l: 'Months in this work', t: 'number', p: '0', step: '1' },
+          { n: 'workLocation', l: 'Workplace location', t: 'textarea' },
+
+          { n: 'kycSection', l: 'Identity verification (KYC)', t: 'section' },
+          { n: 'kycHelp', l: 'Identity front and back (or passport photo page) and a customer photo are required. JPG, PNG or PDF, up to 5 MB each.', t: 'notice' },
+          { n: 'idFront', l: 'Identity document, front', t: 'file' },
+          { n: 'idBack', l: 'Identity document, back (not needed for a passport)', t: 'file' },
+          { n: 'customerPhoto', l: 'Customer photo (selfie)', t: 'file', accept: '.jpg,.jpeg,.png' },
+          { n: 'proofAddress', l: 'Proof of address (optional)', t: 'file' },
+          { n: 'originalSeen', l: 'I have seen the original identity document and it matches the customer.', t: 'checkbox' },
+          { n: 'autoKyc', l: 'Run the automated identity check as soon as the customer is registered.', t: 'checkbox', v: true },
+          { n: 'kycNote', l: 'KYC note (optional)', t: 'textarea', p: 'For example, how the document was checked.' },
+
+          { n: 'consentSection', l: 'Consent and privacy notice', t: 'section' },
+          { n: 'privacyNotice', l: 'Privacy notice, version 1.0\n\n' + privacyNotice, t: 'notice' },
+          { n: 'privacyConsent', l: 'The customer has read and accepts the privacy notice, version 1.0.', t: 'checkbox' },
+          { n: 'creditConsent', l: 'The customer agrees to identity verification and credit checks.', t: 'checkbox' },
+          { n: 'marketingConsent', l: 'The customer agrees to receive offers by SMS (optional).', t: 'checkbox' }
         ],
-        onSubmit: v => {
-          E.registerCustomer(v);
-          return 'Customer registered.';
+        onSubmit: async v => {
+          const files = { idFront: v.idFront, idBack: v.idBack, photo: v.customerPhoto, proofAddress: v.proofAddress };
+          for (const file of Object.values(files).filter(Boolean)) {
+            if (file.size > 5 * 1024 * 1024) throw new Error(`${file.name} is larger than the 5 MB limit.`);
+            if (!/\.(jpe?g|png|pdf)$/i.test(file.name)) throw new Error(`${file.name} must be a JPG, PNG or PDF file.`);
+          }
+          if (v.customerPhoto && !/\.(jpe?g|png)$/i.test(v.customerPhoto.name)) throw new Error('The customer photo must be a JPG or PNG file.');
+          if (!v.originalSeen) throw new Error('Confirm that you have seen and matched the original identity document.');
+          const storedKeys = [], fileKeys = {};
+          let customer;
+          try {
+            for (const [slot, file] of Object.entries(files)) {
+              if (!file) continue;
+              const key = `customer-file-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+              await saveCustomerAttachment(key, file);
+              storedKeys.push(key);
+              fileKeys[slot] = key;
+            }
+            const meta = (file, slot) => file ? { name: file.name, sizeKB: Math.ceil(file.size / 1024), type: file.type || '', storageKey: fileKeys[slot] } : null;
+            customer = E.registerCustomer({
+              name: v.name, idType: v.idType, idNo: v.idNo.trim(), phone: v.phone, dob: v.dob,
+              address: v.address, county: v.county,
+              alternativeContact: { name: v.altName, relationship: v.altRelationship, phone: v.altPhone, email: v.altEmail, reason: v.altReason, note: v.altNote },
+              employment: { type: v.employmentType, name: v.employer.trim(), position: v.position.trim(), months: v.months, location: v.workLocation.trim() },
+              registeringAgent,
+              kyc: { idFront: meta(v.idFront, 'idFront'), idBack: meta(v.idBack, 'idBack'), photo: meta(v.customerPhoto, 'photo'), proofAddress: meta(v.proofAddress, 'proofAddress'), originalSeen: v.originalSeen, note: v.kycNote.trim() },
+              consent: { privacy: v.privacyConsent, creditCheck: v.creditConsent, marketingSms: v.marketingConsent }
+            });
+          } catch (error) {
+            await Promise.all(storedKeys.map(key => deleteCustomerAttachment(key).catch(() => {})));
+            throw error;
+          }
+          let kycPassed = null;
+          let kycUnavailable = false;
+          if (v.autoKyc) {
+            try {
+              kycPassed = E.as('KYC Service', () => E.verifyCustomerKyc(customer.id));
+            } catch (error) {
+              // Customer registration is already complete. Keep it successful and leave KYC pending for review.
+              kycUnavailable = true;
+              console.warn('Customer registered; automated KYC could not run.', error);
+            }
+          }
+          ui.customerForApplication = customer.id;
+          return `Customer registered${kycPassed === null ? (kycUnavailable ? '; automated identity checks could not run, so the profile remains pending review.' : '.') : kycPassed ? ' and automated identity checks passed.' : '; automated identity checks flagged the profile for manual review.'}`;
         }
       });
     },
@@ -1563,11 +2335,13 @@
       if (!E.can('app.create')) return toast('Switch to Sales Agent or Customer to start an application.', 'bad');
       const cu = E.s.customers.filter(c => !myCust() || c.id === myCust());
       const pr = E.s.pricings.filter(p => E.pricingAvailable(p));
+      const selectedCustomer = cu.some(customer => customer.id === ui.customerForApplication) ? ui.customerForApplication : cu[0]?.id;
+      ui.customerForApplication = null;
       openForm({
         title: 'New application',
         submit: 'Start application',
         fields: [
-          { n: 'c', l: 'Customer', t: 'select', o: cu.map(c => [c.id, `${c.name} (${c.phone})`]) },
+          { n: 'c', l: 'Customer', t: 'select', o: cu.map(c => [c.id, `${c.name} (${c.phone})`]), v: selectedCustomer },
           ...(E.role === 'Sales Agent' ? [{ n: 'ag', l: 'Agent', t: 'select', o: E.s.settings.agents.map(x => [x, x]), v: E.s.settings.agents.includes(ui.agent) ? ui.agent : E.s.settings.agents[0] }] : []),
           { n: 'p', l: 'Phone and term', t: 'select', o: pr.map(p => [p.id, `${prodName(p.productId)}, ${p.months} months, ${$m(p.total)} total`]) }
         ],
@@ -1580,7 +2354,7 @@
       });
     },
     submitApp() {
-      run(() => E.submitApplication(ui.appId), 'Submitted.');
+      run(() => E.submitApplication(ui.appId), 'Submitted to the Credit/Risk Officer.');
     },
     kyc() {
       openForm({
@@ -1881,9 +2655,6 @@
         }
       });
     },
-    simSpoof(el) {
-      run(() => E.simPay(el.dataset.id, { authentic: false }), 'A forged callback was rejected and logged.');
-    },
     replay(el) {
       run(() => {
         const ev = E.s.events.slice().reverse().find(e => e.paymentId === el.dataset.id && e.payload.ResultCode === 0);
@@ -1987,6 +2758,55 @@
     deactivatePrice(el) {
       run(() => E.deactivatePricing(el.dataset.id), 'Price deactivated for new applications.');
     },
+    systemConfigSave() {
+      if (E.role !== 'Super Admin') return toast('Only a Super Admin can save system configuration.', 'bad');
+      const value = id => $(`#${id}`).value.trim();
+      let validationError = '';
+      const integer = (id, label, min, max) => {
+        const result = Number(value(id));
+        if (!Number.isInteger(result) || result < min || result > max) {
+          validationError = `${label} must be a whole number from ${min} to ${max}.`;
+          return null;
+        }
+        return result;
+      };
+      const validIpv4 = ip => {
+        const parts = ip.split('.');
+        return parts.length === 4 && parts.every(part => /^\d{1,3}$/.test(part) && Number(part) >= 0 && Number(part) <= 255);
+      };
+      const organizationName = value('sysOrganization');
+      const databaseName = value('sysDbName');
+      const host = value('sysHost');
+      const username = value('sysUsername');
+      if (!organizationName || !databaseName || !host || !username) return toast('Complete the organisation and database fields before saving.', 'bad');
+      const ipWhitelist = value('sysIpWhitelist');
+      const ranges = ipWhitelist.split(/[\n,]+/).map(ip => ip.trim()).filter(Boolean);
+      for (const range of ranges) {
+        const [address, prefix, ...rest] = range.split('/');
+        if (!validIpv4(address) || rest.length || (prefix !== undefined && (!/^\d{1,2}$/.test(prefix) || Number(prefix) > 32))) return toast(`Invalid IPv4 address or CIDR range: ${range}`, 'bad');
+      }
+      const next = {
+        organizationName, currency: value('sysCurrency'), timezone: value('sysTimezone'),
+        sessionTimeout: integer('sysSessionTimeout', 'Session timeout', 1, 1440),
+        databaseEngine: value('sysDbEngine'), databaseName, host,
+        port: integer('sysPort', 'Database port', 1, 65535), username,
+        sslMode: value('sysSslMode'), minPasswordLength: integer('sysMinPassword', 'Minimum password length', 8, 128),
+        passwordExpiryDays: integer('sysPasswordExpiry', 'Password expiry', 0, 3650),
+        maxLoginAttempts: integer('sysMaxAttempts', 'Maximum login attempts', 1, 50),
+        lockoutMinutes: integer('sysLockout', 'Account lockout duration', 1, 1440),
+        mfa: value('sysMfa'), auditLogging: value('sysAuditLogging'), ipWhitelist
+      };
+      if (validationError) return toast(validationError, 'bad');
+      E.s.systemConfig = next;
+      E.s.settings.company = organizationName;
+      const reference = E.id('CFG');
+      const timestamp = new Date().toISOString();
+      E.s.systemConfigAudit.push({ reference, timestamp, event: 'Configuration Saved', details: `System configuration updated for ${organizationName}.`, performedBy: E.role });
+      E.log('SYSTEM CONFIG', reference, `System configuration updated for ${organizationName}.`, 'WARN');
+      save();
+      render();
+      toast('System configuration saved.');
+    },
     settings() {
       const S = E.s.settings, k = x => x / 100;
       openForm({
@@ -2042,6 +2862,161 @@
     perm(el) {
       run(() => E.setPermission(el.dataset.a, el.dataset.r, el.checked), 'Access updated and logged.');
     },
+    staffAdd() {
+      if (E.role !== 'Super Admin') return toast('Only a Super Admin can manage staff.', 'bad');
+      const positions = [...new Set([...(E.s.staffPositions || []).map(position => position.name), ...ROLES.filter(role => role !== 'Customer')])].map(name => [name, name]);
+      openForm({
+        title: 'Add Staff Member',
+        sectionTitle: 'Staff details',
+        staffForm: true,
+        grid: true,
+        submit: 'Save staff member',
+        fields: [
+          { n: 'name', l: 'Full name', p: 'e.g. Jane Wambui' },
+          { n: 'email', l: 'Email address', t: 'email', p: 'jane@spectrum.co.ke' },
+          { n: 'phone', l: 'Phone', t: 'tel', p: '+254 700 000 000' },
+          { n: 'gender', l: 'Gender', t: 'select', o: [['', 'Select gender'], ['Female', 'Female'], ['Male', 'Male'], ['Prefer not to say', 'Prefer not to say']] },
+          { n: 'role', l: 'System role', t: 'select', o: ROLES.filter(role => role !== 'Customer').map(role => [role, role]), v: 'Sales Agent' },
+          { n: 'position', l: 'Position', t: 'select', o: [['', 'Select position'], ...positions] },
+          { n: 'status', l: 'Status', t: 'select', o: [['Active', 'Active'], ['Inactive', 'Inactive']], v: 'Active' }
+        ],
+        onSubmit: v => {
+          const name = v.name.trim(), email = v.email.trim(), phone = normPhone(v.phone);
+          if (!name) throw new Error('Enter the staff member’s name.');
+          if (E.s.staff.some(person => person.name.toLowerCase() === name.toLowerCase())) throw new Error('A staff member with that name already exists.');
+          if (E.s.staffChangeRequests.some(request => request.kind === 'staff.add' && request.status === 'Pending approval' && request.payload.name.toLowerCase() === name.toLowerCase())) throw new Error('A request for that staff member is already awaiting approval.');
+          if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Enter a valid email address.');
+          if (!phone) throw new Error('Enter a valid Kenyan phone number.');
+          if (!v.gender) throw new Error('Select a gender.');
+          if (!v.position) throw new Error('Select a position.');
+          const position = (E.s.staffPositions || []).find(item => item.name === v.position);
+          submitStaffChangeRequest('staff.add', `Add ${name} as ${v.role} · ${v.position}`, {
+            id: E.id('STF'), name, role: v.role, email, phone: `+${phone}`, gender: v.gender,
+            position: v.position, branch: 'Unassigned', department: position?.department || staffDepartment(v.role), status: v.status
+          });
+          return `${name} submitted for maker-checker approval.`;
+        }
+      });
+    },
+    staffEdit(el) {
+      if (E.role !== 'Super Admin') return toast('Only a Super Admin can manage staff.', 'bad');
+      const person = E.s.staff.find(record => record.id === el.dataset.id);
+      if (!person) return;
+      openForm({
+        title: 'Edit staff member',
+        fields: [
+          { n: 'name', l: 'Full name', v: person.name },
+          { n: 'role', l: 'Role', t: 'select', o: ROLES.filter(role => role !== 'Customer').map(role => [role, role]), v: person.role },
+          { n: 'email', l: 'Email (optional)', t: 'email', v: person.email || '' }
+        ],
+        onSubmit: v => {
+          const name = v.name.trim(), email = v.email.trim();
+          if (!name) throw new Error('Enter the staff member’s name.');
+          if (E.s.staff.some(record => record.id !== person.id && record.name.toLowerCase() === name.toLowerCase())) throw new Error('A staff member with that name already exists.');
+          if (E.s.staffChangeRequests.some(request => request.kind === 'staff.edit' && request.targetId === person.id && request.status === 'Pending approval')) throw new Error('An update request for this staff member is already awaiting approval.');
+          if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Enter a valid email address.');
+          submitStaffChangeRequest('staff.edit', `Update ${person.name}: ${name} · ${v.role}`, { name, role: v.role, email }, person.id);
+          return 'Staff update submitted for maker-checker approval.';
+        }
+      });
+    },
+    staffToggle(el) {
+      if (E.role !== 'Super Admin') return toast('Only a Super Admin can manage staff.', 'bad');
+      const person = E.s.staff.find(record => record.id === el.dataset.id);
+      if (!person) return;
+      const status = person.status === 'Active' ? 'Inactive' : 'Active';
+      run(() => commitStaffChange(`${status === 'Active' ? 'Activated' : 'Deactivated'} ${person.name}`, () => { person.status = status; }), `${person.name} ${status.toLowerCase()}.`);
+    },
+    staffDelete(el) {
+      if (E.role !== 'Super Admin') return toast('Only a Super Admin can request staff deletion.', 'bad');
+      const person = E.s.staff.find(record => record.id === el.dataset.id && record.status !== 'Deleted');
+      if (!person) return toast('Staff member not found.', 'bad');
+      if (E.s.staffChangeRequests.some(request => request.kind === 'staff.delete' && request.targetId === person.id && request.status === 'Pending approval')) return toast('A deletion request is already awaiting approval.', 'bad');
+      reasonForm('Request staff deletion', 'Reason for deletion', 'Submit for approval', reason => {
+        if (!reason) throw new Error('Enter a reason for deletion.');
+        submitStaffChangeRequest('staff.delete', `Delete ${person.name} (${person.role}) · ${reason}`, {}, person.id);
+        return `Deletion of ${person.name} submitted for maker-checker approval.`;
+      });
+    },
+    staffAssignment(el) {
+      if (E.role !== 'Super Admin') return toast('Only a Super Admin can manage staff assignments.', 'bad');
+      const assignment = el.dataset.mode === 'edit' ? E.s.staffAssignments.find(record => record.id === el.dataset.id) : null;
+      if (el.dataset.mode === 'edit' && !assignment) return toast('Assignment not found.', 'bad');
+      const fields = [
+        { n: 'staffId', l: 'User / Staff Member', t: 'select', o: [['', 'Select staff member'], ...E.s.staff.map(person => [person.id, person.name])], v: assignment?.staffId || '' },
+        { n: 'position', l: 'Assigned Position', t: 'select', o: [['', 'Select position'], ...ROLES.filter(role => role !== 'Customer').map(role => [role, role]), ...(E.s.staffPositions || []).filter(position => !ROLES.includes(position.name)).map(position => [position.name, position.name])], v: assignment?.position || '' },
+        { n: 'organization', l: 'Organization', t: 'select', o: STAFF_ORGANIZATIONS.map(x => [x, x]), v: assignment?.organization || 'Unassigned' },
+        { n: 'department', l: 'Department', t: 'select', o: STAFF_DEPARTMENTS.map(x => [x, x]), v: assignment?.department || 'Origination' },
+        { n: 'roleType', l: 'Role Type', t: 'select', o: [['Primary', 'Primary'], ['Secondary', 'Secondary']], v: assignment?.roleType || 'Primary' },
+        { n: 'status', l: 'Status', t: 'select', o: [['Active', 'Active'], ['Inactive', 'Inactive']], v: assignment?.status || 'Active' }
+      ];
+      openForm({
+        title: assignment ? 'Edit Assignment' : 'New Assignment', submit: 'Save Assignment', fields, grid: true,
+        onSubmit: v => {
+          const person = E.s.staff.find(record => record.id === v.staffId);
+          if (!person) throw new Error('Select a staff member.');
+          if (!v.position) throw new Error('Select an assigned position.');
+          if (E.s.staffAssignments.some(record => record.id !== assignment?.id && record.staffId === v.staffId && record.position === v.position && record.roleType === v.roleType)) {
+            throw new Error('This staff member already has that position and role type.');
+          }
+          if (E.s.staffChangeRequests.some(request => request.status === 'Pending approval' && ((assignment && request.kind === 'assignment.edit' && request.targetId === assignment.id) || (!assignment && request.kind === 'assignment.add' && request.payload.staffId === v.staffId && request.payload.position === v.position && request.payload.roleType === v.roleType)))) {
+            throw new Error('A matching assignment request is already awaiting approval.');
+          }
+          const details = { staffId: v.staffId, position: v.position, organization: v.organization, department: v.department, roleType: v.roleType, status: v.status };
+          if (assignment) {
+            submitStaffChangeRequest('assignment.edit', `Update ${person.name} assignment to ${v.position} · ${v.organization} · ${v.department}`, details, assignment.id);
+          } else {
+            const created = { id: E.id('ASN'), ...details };
+            submitStaffChangeRequest('assignment.add', `Assign ${person.name} to ${v.position} · ${v.organization} · ${v.department}`, created);
+          }
+          return 'Staff assignment submitted for maker-checker approval.';
+        }
+      });
+    },
+    staffAssignmentView(el) {
+      const assignment = E.s.staffAssignments.find(record => record.id === el.dataset.id);
+      const person = assignment && E.s.staff.find(record => record.id === assignment.staffId);
+      if (!assignment || !person) return;
+      const d = $('#dlg');
+      d.innerHTML = `<form method="dialog"><h2>Position assignment</h2><dl class="kv"><dt>User / Staff member</dt><dd>${esc(person.name)}${person.email ? ` · ${esc(person.email)}` : ''}</dd><dt>Assigned position</dt><dd>${esc(assignment.position)}</dd><dt>Organization</dt><dd>${esc(assignment.organization)}</dd><dt>Department</dt><dd>${esc(assignment.department)}</dd><dt>Role type</dt><dd>${esc(assignment.roleType)}</dd><dt>Status</dt><dd>${esc(assignment.status)}</dd></dl><div class="row" style="justify-content:flex-end;margin-top:18px"><button type="button" class="btn" id="fclose">Close</button></div></form>`;
+      d.querySelector('#fclose').onclick = () => d.close();
+      d.showModal();
+    },
+    staffApprovalReview(el) {
+      if (!E.can('adjust.approve')) return toast('Your role cannot review approval requests.', 'bad');
+      const request = E.s.adjustments.find(item => item.id === el.dataset.id && item.status === 'Pending approval');
+      if (!request) return toast('This request has already been reviewed.', 'bad');
+      openForm({
+        title: 'Review maker-checker request',
+        intro: `${request.type} of ${$m(request.amount)} for ${request.leaseId}. Submitted by ${request.requestedBy}: ${request.reason}`,
+        fields: [
+          { n: 'decision', l: 'Decision', t: 'select', o: [['approve', 'Approve'], ['decline', 'Decline']] },
+          { n: 'note', l: 'Checker note', t: 'textarea', h: 'A note is optional. The request and checker decision are retained.' }
+        ],
+        onSubmit: v => {
+          E.decideAdjustment(request.id, v.decision === 'approve', v.note.trim());
+          return v.decision === 'approve' ? 'Request approved.' : 'Request declined.';
+        }
+      });
+    },
+    staffChangeReview(el) {
+      if (!E.can('staff.changes.approve')) return toast('Your role cannot review staff change requests.', 'bad');
+      const request = E.s.staffChangeRequests.find(item => item.id === el.dataset.id && item.status === 'Pending approval');
+      if (!request) return toast('This staff change request has already been reviewed.', 'bad');
+      if (request.submittedBy === E.role) return toast('The maker cannot approve their own staff change request.', 'bad');
+      openForm({
+        title: 'Review staff change request',
+        intro: `${request.summary}. Submitted by ${request.submittedBy} on ${fd(request.submittedAt)}.`,
+        fields: [
+          { n: 'decision', l: 'Decision', t: 'select', o: [['approve', 'Approve'], ['decline', 'Decline']] },
+          { n: 'note', l: 'Checker note', t: 'textarea', h: 'Optional note retained with the checker decision.' }
+        ],
+        onSubmit: v => {
+          decideStaffChangeRequest(request.id, v.decision === 'approve', v.note.trim());
+          return v.decision === 'approve' ? 'Staff change approved.' : 'Staff change declined.';
+        }
+      });
+    },
     permReset() {
       if (!confirm('Reset every permission to the approved defaults?')) return;
       run(() => E.resetPermissions(), 'Permissions reset to the approved defaults.');
@@ -2068,18 +3043,6 @@
         return on ? 'Phone quarantined.' : 'Phone released to stock.';
       });
     },
-    runAll() {
-      ui.tests = {};
-      TESTS.forEach(t => (ui.tests[t.id] = runTest(t)));
-      render();
-      const f = Object.values(ui.tests).filter(r => !r.pass).length;
-      toast(f ? `${f} test(s) failed.` : `All ${TESTS.length} tests passed.`, f ? 'bad' : '');
-    },
-    runOne(el) {
-      const t = TESTS.find(x => x.id === el.dataset.id);
-      ui.tests[t.id] = runTest(t);
-      render();
-    }
   };
 
   function termsSummary(o) {
@@ -2108,10 +3071,89 @@
   }
 
   document.addEventListener('input', ev => {
+    if (ev.target.id === 'inventorySearch' && !ev.target.value.trim() && ui.inventoryQuery) {
+      ui.inventoryQuery = '';
+      render();
+      return;
+    }
     if (ev.target.id !== 'q') return;
     const r = searchAll(ev.target.value),
       box = $('#sres');
     box.innerHTML = ev.target.value.trim().length < 2 ? '' : r.length ? r.map(x => `<button data-act="${x.act}" data-id="${x.id}">${esc(x.t)}<span>${esc(x.s)}</span></button>`).join('') : '<p>No match.</p>';
+  });
+
+  document.addEventListener('submit', ev => {
+    if (ev.target.id === 'forgotForm') {
+      ev.preventDefault();
+      ui.resetEmail = $('#resetEmail').value.trim();
+      ui.resetNotice = 'Password reset email delivery is not configured yet. Contact your administrator to reset your password.';
+      renderLogin();
+      return;
+    }
+    if (ev.target.id !== 'loginForm') return;
+    ev.preventDefault();
+    if (ui.loginMethod === 'mobile') {
+      const phone = $('#loginPhone').value.trim();
+      if (!phone) return;
+      ui.loginPhone = phone;
+      $('#loginMethodNote').textContent = `Mobile number captured: ${phone}. OTP delivery is not connected yet.`;
+      $('#loginError').textContent = '';
+      return;
+    }
+    if (ui.loginMethod === 'email' || ui.loginMethod === 'magic') {
+      const email = $('#loginEmail').value.trim();
+      if (!email) return;
+      ui.loginEmail = email;
+      $('#loginMethodNote').textContent = ui.loginMethod === 'magic'
+        ? `Email captured: ${email}. Magic-link delivery is not connected yet.`
+        : `Email captured: ${email}. Email OTP delivery is not connected yet.`;
+      $('#loginError').textContent = '';
+      return;
+    }
+    const email = $('#loginEmail').value.trim().toLowerCase();
+    const password = $('#loginPassword').value;
+    const error = $('#loginError');
+    if (!email || !password) {
+      error.textContent = 'Enter your email address and password.';
+      return;
+    }
+    const account = LOGIN_ACCOUNTS.find(item => item.email === email && item.password === password);
+    if (!account) {
+      error.textContent = 'Email address or password is incorrect.';
+      return;
+    }
+    E.role = account.role;
+    sessionStorage.setItem(AUTH_KEY, 'signed-in');
+    render();
+  });
+
+  document.addEventListener('click', ev => {
+    const methodButton = ev.target.closest('[data-login-method]');
+    if (methodButton) {
+      const selected = methodButton.dataset.loginMethod;
+      ui.loginMethod = selected;
+      renderLogin();
+      return;
+    }
+    const action = ev.target.closest('[data-login-act]')?.dataset.loginAct;
+    if (!action) return;
+    if (action === 'togglePassword') {
+      const password = $('#loginPassword');
+      const show = password.type === 'password';
+      password.type = show ? 'text' : 'password';
+      ev.target.closest('button').setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    } else if (action === 'forgot') {
+      ui.resetEmail = $('#loginEmail').value.trim();
+      ui.resetNotice = '';
+      ui.authView = 'forgot';
+      renderLogin();
+    } else if (action === 'backToSignIn') {
+      ui.authView = 'login';
+      ui.resetNotice = '';
+      renderLogin();
+    } else if (action === 'register') {
+      $('#loginError').textContent = 'Access is managed by your Spectrum Credit administrator.';
+    }
   });
 
   document.addEventListener('click', ev => {
@@ -2128,6 +3170,11 @@
 
   document.addEventListener('change', ev => {
     const el = ev.target;
+    if (el.matches('input[data-customer-file]')) {
+      const file = el.files?.[0];
+      if (file) attachCustomerFile(el.dataset.customerId, el.dataset.customerFile, file).catch(error => toast(error.message, 'bad'));
+      return;
+    }
     if (el.matches('select[data-act],input[data-act]')) {
       const f = H[el.dataset.act];
       if (f) f(el);
@@ -2143,16 +3190,39 @@
     const el = document.getElementById('currentTime');
     if (!el) return;
     const now = new Date();
-    const date = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).format(now);
-    const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(now);
-    el.textContent = `${date} · ${time}`;
+    const date = new Intl.DateTimeFormat('en-GB', {
+      weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Africa/Nairobi'
+    }).format(now);
+    const time = new Intl.DateTimeFormat('en-GB', {
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'Africa/Nairobi'
+    }).format(now);
+    el.textContent = `${date} • ${time}`;
   }
 
   // Initialize
   E = loadEngine();
+  try {
+    if (localStorage.getItem(AUDIT_CLEAR_KEY) !== '1') {
+      E.s.audit = [];
+      if (Array.isArray(E.s.systemConfigAudit)) E.s.systemConfigAudit = [];
+      localStorage.setItem(AUDIT_CLEAR_KEY, '1');
+    }
+  } catch (e) {
+    console.warn('Could not clear stored audit history:', e);
+  }
+  let savedTheme = null;
+  try { savedTheme = localStorage.getItem(THEME_KEY); } catch (e) { console.warn('Could not load theme preference.', e); }
+  applyTheme(savedTheme || (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  // Add Super Admin as a maker-checker reviewer when migrating the prior default.
+  if (Array.isArray(E.s.perms['adjust.approve']) && E.s.perms['adjust.approve'].length === 1 && E.s.perms['adjust.approve'][0] === 'Finance Approver') {
+    E.s.perms['adjust.approve'].push('Super Admin');
+  }
   E.role = 'Super Admin';
+  ensureStaffRecords();
+  ensureSystemConfig();
+  E.s.perms['audit.view'] = ['Super Admin'];
+  syncStaffPools();
   save();
   render();
-  showTime();
   setInterval(showTime, 1000);
 })();

@@ -35,13 +35,7 @@ use SpectrumCredit\Models\Customer;
 use SpectrumCredit\Models\Pricing;
 
 
-// Ensure database is initialized
-Database::getConnection();
-if (empty(Customer::all())) {
-    Seed::run();
-}
-
-$uri = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+$uri = parse_url($_SERVER['REQUEST_URI'], \PHP_URL_PATH);
 $method = $_SERVER['REQUEST_METHOD'];
 
 // Parse JSON request body
@@ -56,6 +50,13 @@ function json(array $data, int $code = 200): void {
 }
 
 try {
+    // Bootstrap the database inside the request error handler so connection,
+    // migration, and seeding failures are returned as JSON like route errors.
+    Database::getConnection();
+    if (empty(Customer::all())) {
+        Seed::run();
+    }
+
     // 1. Health & Root
     if ($uri === '/' || $uri === '/api' || $uri === '/api/health') {
         json([

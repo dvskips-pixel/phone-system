@@ -80,18 +80,6 @@ class Seed {
             }
         }
 
-        // 2. Seed Customers
-        $customers = [
-            ['Wanjiku Kamau', '30123456', '0712345678', '1992-05-14', 4500000, 'Clean', 720, 6000000],
-            ['Juma Mwangi', '28456789', '0723456789', '1990-11-20', 5500000, 'Clean', 750, 7500000],
-            ['Achieng Otieno', '32987654', '0734567890', '1996-08-03', 3800000, 'Clean', 680, 5000000],
-            ['Chebet Koech', '29001122', '0711223344', '1994-02-19', 6200000, 'Clean', 740, 8500000],
-            ['Omondi Ouma', '35004455', '0722334455', '2001-06-03', 2800000, 'Clean', 650, 3500000]
-        ];
-
-        foreach ($customers as $c) {
-            $cStmt = $db->prepare("INSERT OR IGNORE INTO customers (name, national_id, phone, dob, monthly_income, crb_status, crb_score, mpesa_monthly_inflow) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-            $cStmt->execute($c);
-        }
+        // Customer records are created through the application, not seeded.
     }
 }

@@ -9,7 +9,7 @@ const ROLES = [
 ];
 
 const DEFAULT_PERMS = {
-  'customer.register': ['Sales Agent', 'Customer'],
+  'customer.register': ['Sales Agent'],
   'app.create': ['Sales Agent', 'Customer'],
   'app.submit': ['Sales Agent', 'Customer'],
   'kyc.verify': ['Credit/Risk Officer', 'KYC Service'],
@@ -29,11 +29,12 @@ const DEFAULT_PERMS = {
   'payment.initiate': ['Customer', 'Sales Agent', 'Collections Officer', 'Finance Officer'],
   'payment.reconcile': ['Finance Officer'],
   'adjust.request': ['Finance Officer'],
-  'adjust.approve': ['Finance Approver'],
+  'adjust.approve': ['Finance Approver', 'Super Admin'],
+  'staff.changes.approve': ['Senior Approver'],
   'collections.record': ['Collections Officer'],
   'dispute.manage': ['Finance Officer', 'Collections Officer'],
   'ownership.transfer': ['Finance Officer', 'Super Admin'],
-  'audit.view': ['Auditor', 'Compliance Officer', 'Super Admin']
+  'audit.view': ['Super Admin']
 };
 
 const PERM_ROWS = [
@@ -57,8 +58,9 @@ const PERM_ROWS = [
   ['dispute.manage', 'Open and resolve disputes'],
   ['adjust.request', 'Request waiver, refund or adjustment'],
   ['adjust.approve', 'Approve waiver, refund or adjustment', 'Authorized Finance Approver'],
+  ['staff.changes.approve', 'Approve staff changes', 'A different authorized checker must approve staff additions, assignments and deletions'],
   ['ownership.transfer', 'Transfer ownership by exception', 'Normally done by system after checks'],
-  ['audit.view', 'View audit records'],
+  ['audit.view', 'View audit records', 'Super Admin only; audit access is restricted to system administrators'],
   ['app.cancel', 'Cancel an application'],
   ['settings', 'Edit policy settings'],
   ['perms.manage', 'Change permission matrix']
@@ -125,41 +127,18 @@ const DEFAULT_CLAUSES = {
   termination: `We may end the lease if an installment stays unpaid after the grace period and after written notice that gives you a reasonable time to pay. On termination the phone must be returned in reasonable condition, and amounts already paid are accounted for under applicable law.`
 };
 
-const PEOPLE = [
-  ['Wanjiru Kamau', '28451902', '0712345678', '1992-03-14'],
-  ['Otieno Odhiambo', '31207745', '0723456789', '1989-11-02'],
-  ['Fatuma Hassan', '27990113', '0734567890', '1995-07-21'],
-  ['Achieng Atieno', '33218876', '0745678901', '1998-01-30'],
-  ['Kiprop Rono', '29876541', '0756789012', '1990-09-09'],
-  ['Mwangi Gitau', '30112233', '0767890123', '1993-05-17'],
-  ['Njeri Wambui', '34556677', '0778901234', '2000-12-05'],
-  ['Barasa Wekesa', '26334455', '0789012345', '1987-08-26'],
-  ['Salim Mwinyi', '32001199', '0701234567', '1996-04-11'],
-  ['Chebet Koech', '29001122', '0711223344', '1994-02-19'],
-  ['Omondi Ouma', '35004455', '0722334455', '2001-06-03']
-];
-
-const CATALOGUE = [
-  { code: 'GAL-A15-128', brand: 'Samsung', model: 'Galaxy A15', storage: '128GB', cash: 20500, prices: [[6, 36000, 'fixed', 6000, 'Active'], [12, 46800, 'fixed', 6000, 'Active']] },
-  { code: 'TEC-SP20-256', brand: 'Tecno', model: 'Spark 20 Pro', storage: '256GB', cash: 18500, prices: [[6, 30000, 'fixed', 6000, 'Active'], [9, 33000, 'fixed', 6000, 'Active']] },
-  { code: 'INF-H40I-128', brand: 'Infinix', model: 'Hot 40i', storage: '128GB', cash: 13500, prices: [[3, 19500, 'fixed', 4500, 'Active'], [6, 22000, 'fixed', 4000, 'Active']] },
-  { code: 'RDM-13C-128', brand: 'Redmi', model: '13C', storage: '128GB', cash: 14500, prices: [[6, 24000, 'percent', 20, 'Active'], [12, 31200, 'percent', 20, 'Draft']] }
-];
-
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     ROLES, DEFAULT_PERMS, PERM_ROWS, SYSTEM_ONLY, DOC_KINDS,
-    REASON_CODES, CLAUSE_KEYS, CLAUSE_TITLES, DEFAULT_CLAUSES,
-    PEOPLE, CATALOGUE
+    REASON_CODES, CLAUSE_KEYS, CLAUSE_TITLES, DEFAULT_CLAUSES
   };
 }
 if (typeof window !== 'undefined') {
   window.SpectrumData = {
     ROLES, DEFAULT_PERMS, PERM_ROWS, SYSTEM_ONLY, DOC_KINDS,
-    REASON_CODES, CLAUSE_KEYS, CLAUSE_TITLES, DEFAULT_CLAUSES,
-    PEOPLE, CATALOGUE
+    REASON_CODES, CLAUSE_KEYS, CLAUSE_TITLES, DEFAULT_CLAUSES
   };
-  window.AwamuData = window.SpectrumData;
+  window.SpectrumData = window.SpectrumData;
 }
 
 })();

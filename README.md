@@ -18,7 +18,6 @@ The project is structured with a dual-engine architecture:
    - `js/data.js`: System roles, permissions matrix, document types, standard lease clauses, and product catalogue.
    - `js/ledger.js`: Financial math (integer cents), Luhn-15 IMEI generator & validator, equal-installment schedule builder.
    - `js/engine.js`: Complete business rules engine (credit assessment, digital agreements, IMEI allocation, double-entry ledger, daily lifecycle scheduler, disputes & waivers).
-   - `js/uat.js`: 44 automated UAT test cases (`TC-001` through `TC-044`).
    - `js/app.js`: UI controller handling reactive state, role switching, search, dialogs, and real-time clock.
    - `scripts/build.js`: Automated build verification and test runner script.
    - `server.js`: Node.js HTTP server providing static hosting, REST endpoints, and M-PESA Daraja webhook simulation (zero external dependencies).
@@ -26,12 +25,11 @@ The project is structured with a dual-engine architecture:
    - `php/autoload.php`: PSR-4 class autoloader for `SpectrumCredit` namespace.
    - `php/database/schema.sql`: Relational SQLite DDL schema with foreign key constraints and performance indices.
    - `php/database/Database.php`: SQLite PDO singleton connection manager with auto-migration.
-   - `php/database/Seed.php`: Database seeder for products, pricing matrices, inventory devices, and demo customers.
+   - `php/database/Seed.php`: Database seeder for products, pricing matrices, and inventory devices.
    - `php/models/`: Active-record models (`Customer`, `Product`, `Pricing`, `Device`, `Application`, `Agreement`, `Lease`, `Installment`, `Payment`, `LedgerEntry`, `AuditLog`).
    - `php/services/`: Core domain services (`LeaseEngine.php`, `AssessmentService.php`, `LedgerService.php`, `MpesaService.php`).
    - `php/controllers/`: REST API controllers (`ApplicationController.php`, `LeaseController.php`, `PaymentController.php`, `WebhookController.php`).
    - `php/index.php`: Front controller & API router for `php -S 127.0.0.1:8000 -t php`.
-   - `php/tests/UatTests.php`: PHP CLI test runner validating core domain logic.
 
 ---
 
@@ -47,10 +45,9 @@ The project is structured with a dual-engine architecture:
 ├── css/
 │   └── app.css                  # Responsive design system & CSS variables
 ├── js/
-│   ├── data.js                  # Roles, clauses, catalogue, seed customers
+│   ├── data.js                  # Roles, clauses, and catalogue data
 │   ├── ledger.js                # Money math (KES cents), Luhn-15, schedule builder
 │   ├── engine.js                # Core business engine & double-entry ledger
-│   ├── uat.js                   # 44 automated test cases (TC-001 - TC-044)
 │   └── app.js                   # UI controller, routing, role switcher, modals
 └── php/
     ├── autoload.php             # PSR-4 autoloader
@@ -84,8 +81,6 @@ The project is structured with a dual-engine architecture:
     │   ├── LeaseController.php
     │   ├── PaymentController.php
     │   └── WebhookController.php
-    └── tests/
-        └── UatTests.php         # PHP test runner
 ```
 
 ---

@@ -26,7 +26,8 @@ class Database {
                     self::runMigrations();
                 }
             } catch (PDOException $e) {
-                die('Database Connection Error: ' . $e->getMessage());
+                self::$instance = null;
+                throw new \RuntimeException('Database connection failed: ' . $e->getMessage(), 0, $e);
             }
         }
         return self::$instance;
@@ -98,7 +99,6 @@ class Database {
     }
 }
 
-if (!class_exists('Awamu\\Database\\Database', false)) {
-    class_alias(Database::class, 'Awamu\\Database\\Database');
+if (!class_exists('SpectrumCredit\\Database\\Database', false)) {
+    class_alias(Database::class, 'SpectrumCredit\\Database\\Database');
 }
-

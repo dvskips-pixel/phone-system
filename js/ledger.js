@@ -85,7 +85,7 @@ if (typeof module !== 'undefined' && module.exports) {
 }
 if (typeof window !== 'undefined') {
   window.SpectrumLedger = { KES, money, D, normPhone, luhnOk, makeImei, buildSchedule };
-  window.AwamuLedger = window.SpectrumLedger;
+  window.SpectrumLedgerLedger = window.SpectrumLedger;
 }
 })();
 

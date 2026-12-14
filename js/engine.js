@@ -6,13 +6,13 @@ if (typeof module !== 'undefined' && module.exports) {
   _DATA = require('./data');
   _LEDGER = require('./ledger');
 } else {
-  _DATA = window.SpectrumData || window.AwamuData;
-  _LEDGER = window.SpectrumLedger || window.AwamuLedger;
+  _DATA = window.SpectrumData || window.SpectrumDataData;
+  _LEDGER = window.SpectrumLedger || window.SpectrumLedger;
 }
 
 const {
   ROLES, DEFAULT_PERMS, DOC_KINDS, REASON_CODES,
-  CLAUSE_KEYS, CLAUSE_TITLES, DEFAULT_CLAUSES, PEOPLE, CATALOGUE
+  CLAUSE_KEYS, CLAUSE_TITLES, DEFAULT_CLAUSES
 } = _DATA;
 
 const {
@@ -52,8 +52,8 @@ class Engine {
         maxActiveLeases: 2,
         reviewSlaDays: 2,
         autoOwnership: true,
-        agents: ['Amina Wanjiku', 'Brian Otieno', 'Cheptoo Rono'],
-        officers: ['Grace Muthoni', 'Peter Kiplagat'],
+        agents: [],
+        officers: [],
         lowStock: 2,
         clauses: JSON.parse(JSON.stringify(DEFAULT_CLAUSES))
       },
@@ -307,7 +307,13 @@ class Engine {
     const err = [];
     const phone = normPhone(d.phone);
     if (!d.name || d.name.trim().length < 3) err.push('Full name is required.');
-    if (!/^\d{7,8}$/.test(d.idNo || '')) err.push('National ID must be 7 or 8 digits.');
+    const idValid = {
+      'National ID': /^\d{7,8}$/,
+      Passport: /^(?=.*[A-Za-z])[A-Za-z0-9]{6,9}$/,
+      'Alien ID': /^\d{6,9}$/,
+      'Military ID': /^[A-Za-z0-9]{6,12}$/
+    }[d.idType || 'National ID'];
+    if (!idValid || !idValid.test(d.idNo || '')) err.push(`Enter a valid ${d.idType || 'National ID'} document number.`);
     if (!phone) err.push('Enter a valid Safaricom number, for example 0712 345 678.');
     const dob = d.dob && D.parse(d.dob);
     const age = dob ? Math.floor(D.diff(this.s.date, d.dob) / 365.25) : -1;
@@ -316,23 +322,60 @@ class Engine {
     } else if (age < this.s.settings.minAge) {
       err.push(`Customer must be at least ${this.s.settings.minAge} years old.`);
     }
-    if (!d.consent) err.push('Customer consent to data processing is required.');
+    if (!d.address || !d.address.trim()) err.push('Residential address is required.');
+    if (!d.county) err.push('Select a county.');
+    if (!d.employment || !d.employment.type || !d.employment.name || !d.employment.position || !Number.isFinite(+d.employment.months) || +d.employment.months < 0 || !d.employment.location) err.push('Complete the employment or business details.');
+    if (!d.consent || !d.consent.privacy || !d.consent.creditCheck) err.push('The customer must accept the privacy notice and identity/credit checks.');
+    if (!d.registeringAgent) err.push('Select the registering agent.');
+    if (!d.kyc || !d.kyc.idFront || !d.kyc.photo || (d.idType !== 'Passport' && !d.kyc.idBack)) err.push('Upload the required identity document images and customer photo.');
+    const alt = d.alternativeContact || {};
+    if ([alt.name, alt.relationship, alt.phone, alt.email, alt.reason, alt.note].some(value => String(value || '').trim())) {
+      if (!alt.name || !alt.relationship || !normPhone(alt.phone) || !alt.reason) err.push('Complete the alternative contact details and select a reason.');
+      if (alt.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(alt.email)) err.push('Enter a valid alternative contact email address.');
+      if (alt.reason === 'Other' && !alt.note) err.push('Explain why an alternative contact is needed.');
+    }
     if (err.length) this.fail(err.join(' '));
-    const dup = this.s.customers.find(c => c.idNo === d.idNo || c.phone === phone);
+    const dup = this.s.customers.find(c => c.idNo === d.idNo && (c.idType || 'National ID') === (d.idType || 'National ID') || c.phone === phone);
     if (dup) this.fail(`Possible duplicate of ${dup.id} (${dup.name}). Review that profile instead of creating another.`);
     const c = {
       id: this.id('CUS'),
       name: d.name.trim(),
       idNo: d.idNo,
+      idType: d.idType || 'National ID',
       phone,
       dob: d.dob,
-      consent: { given: true, at: this.s.date },
-      kyc: { status: 'Pending', by: null, at: null, note: '' },
+      address: d.address.trim(), county: d.county,
+      alternativeContact: d.alternativeContact && d.alternativeContact.name ? { ...d.alternativeContact, phone: normPhone(d.alternativeContact.phone) } : null,
+      employment: { ...d.employment, months: +d.employment.months },
+      kyc: { status: 'Pending', by: null, at: null, note: d.kyc.note || '', documents: d.kyc },
+      registeringAgent: d.registeringAgent,
+      consent: { given: true, privacyNoticeVersion: '1.0', identityAndCreditChecks: true, marketingSms: !!d.consent.marketingSms, at: this.s.date },
       createdAt: this.s.date
     };
     this.s.customers.push(c);
     this.log('CUSTOMER', c.id, `Registered ${c.name}`);
     return c;
+  }
+
+  verifyCustomerKyc(customerId) {
+    this.need('kyc.verify');
+    const c = this.cust(customerId), d = c.kyc.documents || {};
+    const formats = {
+      'National ID': /^\d{7,8}$/,
+      Passport: /^(?=.*[A-Za-z])[A-Za-z0-9]{6,9}$/,
+      'Alien ID': /^\d{6,9}$/,
+      'Military ID': /^[A-Za-z0-9]{6,12}$/
+    };
+    const idMatches = formats[c.idType] && formats[c.idType].test(c.idNo || '');
+    const docsPresent = !!(d.idFront && d.photo && (c.idType === 'Passport' || d.idBack));
+    const age = D.diff(this.s.date, c.dob) / 365.25;
+    const ok = !!(idMatches && normPhone(c.phone) && age >= this.s.settings.minAge && docsPresent && d.originalSeen);
+    c.kyc.status = ok ? 'Verified' : 'Failed';
+    c.kyc.by = this.role;
+    c.kyc.at = this.s.date;
+    c.kyc.note = d.note || (ok ? 'Automated identity checks passed.' : 'Automated identity checks need manual review.');
+    this.log('KYC', c.id, `Automated identity check ${ok ? 'passed' : 'needs manual review'}`);
+    return ok;
   }
 
   /* ---------- inventory ---------- */
@@ -1676,8 +1719,11 @@ class Engine {
   setPermission(action, role, allowed) {
     this.need('perms.manage');
     if (!DEFAULT_PERMS[action]) this.fail('Unknown action.');
-    if (['settings', 'perms.manage'].includes(action) && role === 'Super Admin' && !allowed) {
-      this.fail('Super Admin must keep this permission, otherwise nobody could manage the system.');
+    if (action === 'audit.view' && role !== 'Super Admin' && allowed) {
+      this.fail('Only Super Admin can be granted access to audit records.');
+    }
+    if (['settings', 'perms.manage', 'audit.view'].includes(action) && role === 'Super Admin' && !allowed) {
+      this.fail('Super Admin must keep this permission to retain system control and audit access.');
     }
     const list = this.s.perms[action];
     const has = list.includes(role);
@@ -1970,167 +2016,12 @@ class Engine {
   }
 }
 
-function setupCatalogue(e, { devicesPer = 3, people = true } = {}) {
-  e.role = 'Product Admin';
-  const ids = {};
-  for (const c of CATALOGUE) {
-    e.role = 'Super Admin';
-    e.addProduct({ code: c.code, brand: c.brand, model: c.model, storage: c.storage, condition: 'New', cashPrice: KES(c.cash) });
-    for (const [m, tot, dt, dv, st] of c.prices) {
-      e.role = 'Product Admin';
-      const p = e.addPricing({ productId: c.code, months: m, total: KES(tot), depositType: dt, depositValue: dt === 'fixed' ? KES(dv) : dv, from: '2026-01-01' });
-      if (st === 'Active') {
-        e.role = 'Super Admin';
-        e.activatePricing(p.id);
-      }
-      ids[`${c.code}:${m}`] = p.id;
-    }
-  }
-  e.role = 'Inventory Officer';
-  let n = 0;
-  for (const c of CATALOGUE) {
-    for (let k = 0; k < devicesPer; k++) {
-      e.registerDevice({ imei: makeImei('35' + String(100000000 + (++n) * 7919).padStart(12, '0')), productId: c.code, condition: 'New' });
-    }
-  }
-  const cust = [];
-  if (people) {
-    e.role = 'Sales Agent';
-    for (const [name, idNo, phone, dob] of PEOPLE) {
-      cust.push(e.registerCustomer({ name, idNo, phone, dob, consent: true }));
-    }
-  }
-  e.role = 'Super Admin';
-  return { prices: ids, cust };
-}
-
-function runFlow(e, o) {
-  const keep = e.role, stop = o.stop || 'active';
-  const done = a => {
-    e.role = keep;
-    return a;
-  };
-  const c = e.cust(o.customerId);
-  const first = o.self ? 'Customer' : 'Sales Agent';
-  e.role = first;
-  let a = e.createApplication({ customerId: o.customerId, pricingId: o.pricingId, agent: o.agent || e.s.settings.agents[e.s.apps.length % e.s.settings.agents.length] });
-  if (stop === 'draft') return done(a);
-  e.uploadDoc(a.id, 'nationalId', `${c.idNo}-national-id.pdf`, 300 + (+c.idNo % 97));
-  e.uploadDoc(a.id, 'proofIncome', `${c.idNo}-mpesa-statement.pdf`, 800 + (+c.idNo % 89));
-  e.submitApplication(a.id);
-  if (stop === 'submitted') return done(a);
-  e.role = 'Credit/Risk Officer';
-  e.verifyKyc(a.id, 'Verified', 'ID matched against registry');
-  e.assess(a.id, { income: o.income || KES(30000), source: o.source || 'Salaried', obligations: o.obligations || 0, cashflow: o.cashflow || 0 });
-  e.verifyReview(a.id, { documents: true, terms: true, note: 'Documents legible and match the application; terms match the approved price' });
-  if (stop === 'review') return done(a);
-  e.role = o.approver || 'Approver';
-  e.decide(a.id, 'approve', 'Within policy and limits');
-  if (stop === 'approved') return done(a);
-  e.role = 'Customer';
-  e.acceptAgreement(a.id, { acknowledged: true, signature: c.name });
-  e.role = 'Approver';
-  e.authorizeAgreement(a.id);
-  if (stop === 'accepted') return done(a);
-  e.role = 'Inventory Officer';
-  const dev = o.deviceId || e.freeDevice(e.pricing(o.pricingId).productId).id;
-  e.reserveDevice(a.id, dev);
-  if (stop === 'reserved') return done(a);
-  e.role = 'Customer';
-  const pay = e.initiateStk({ appId: a.id, purpose: 'deposit' });
-  if (stop === 'stk') return done({ a, pay });
-  e.simPay(pay.id);
-  if (stop === 'ready') return done(e.app(a.id));
-  e.role = 'Inventory Officer';
-  e.handover(a.id, { accessories: 'Charger, USB cable, SIM tray pin', condition: 'New, sealed box', customerConfirmed: true });
-  return done(e.app(a.id));
-}
-
-function payInst(e, L, n, opt = {}) {
-  e.role = 'Customer';
-  const p = e.initiateStk({ appId: L.appId, purpose: 'installment', installmentId: L.installments[n - 1].id });
-  if (opt.leave) return p;
-  e.simPay(p.id, opt);
-  return p;
-}
-
-function seedDemo() {
-  const e = new Engine(Engine.blank('2026-06-10'));
-  const { prices, cust } = setupCatalogue(e, { devicesPer: 4 });
-  let hold, rej;
-  const lease = id => e.s.leases[id];
-  const P = (code, m) => prices[`${code}:${m}`];
-  const steps = [
-    ['2026-06-15', () => runFlow(e, { customerId: cust[0].id, pricingId: P('GAL-A15-128', 6), income: KES(45000) })],
-    ['2026-06-20', () => runFlow(e, { customerId: cust[1].id, pricingId: P('TEC-SP20-256', 6), income: KES(32000) })],
-    ['2026-07-10', () => runFlow(e, { customerId: cust[2].id, pricingId: P('INF-H40I-128', 3), income: KES(28000) })],
-    ['2026-07-14', () => payInst(e, lease(0), 1)],
-    ['2026-07-19', () => payInst(e, lease(1), 1)],
-    ['2026-08-01', () => runFlow(e, { customerId: cust[3].id, pricingId: P('GAL-A15-128', 12), income: KES(40000) })],
-    ['2026-08-09', () => payInst(e, lease(2), 1)],
-    ['2026-08-15', () => payInst(e, lease(0), 2)],
-    ['2026-08-19', () => payInst(e, lease(1), 2)],
-    ['2026-08-30', () => payInst(e, lease(3), 1)],
-    ['2026-09-05', () => runFlow(e, { customerId: cust[4].id, pricingId: P('RDM-13C-128', 6), income: KES(30000) })],
-    ['2026-09-09', () => payInst(e, lease(2), 2)],
-    ['2026-09-14', () => payInst(e, lease(0), 3)],
-    ['2026-09-25', () => { e.role = 'Customer'; e.simC2B({ ref: lease(1).id, amount: KES(2000), phone: '254723456789' }); }],
-    ['2026-09-26', () => {
-      e.role = 'Collections Officer';
-      const t = e.s.tasks.find(x => x.leaseId === lease(1).id);
-      e.recordContact(t.id, { channel: 'Phone call', outcome: 'Promised to pay', promiseDate: '2026-10-20', note: 'Reached customer. Salary lands on the 18th.' });
-    }],
-    ['2026-10-03', () => payInst(e, lease(4), 1)],
-    ['2026-10-06', () => {
-      e.role = 'Collections Officer';
-      e.openDispute(lease(3).id, 'Customer says KES 3,400 was paid on 2 Oct but it does not appear on the account.', lease(3).installments[1].id);
-    }],
-    ['2026-10-08', () => payInst(e, lease(2), 3)],
-    ['2026-10-12', () => {
-      hold = runFlow(e, { customerId: cust[9].id, pricingId: P('GAL-A15-128', 6), income: KES(38000), stop: 'review' });
-      rej = runFlow(e, { customerId: cust[10].id, pricingId: P('GAL-A15-128', 6), income: KES(9000), stop: 'review' });
-      const p = payInst(e, lease(4), 2, { leave: true });
-      e.simPay(p.id, { amount: KES(2800) });
-      runFlow(e, { customerId: cust[7].id, pricingId: P('GAL-A15-128', 6), income: KES(50000), stop: 'approved' });
-    }],
-    ['2026-10-13', () => {
-      payInst(e, lease(0), 4, { leave: true });
-      runFlow(e, { customerId: cust[8].id, pricingId: P('RDM-13C-128', 6), income: KES(35000), stop: 'ready' });
-      runFlow(e, { customerId: cust[5].id, pricingId: P('TEC-SP20-256', 9), stop: 'draft' });
-      runFlow(e, { customerId: cust[6].id, pricingId: P('INF-H40I-128', 3), stop: 'submitted', self: true });
-      e.role = 'Credit/Risk Officer';
-      e.decide(hold.id, 'hold', 'Customer asked us to wait until the stock of this model arrives on Friday.', 'STOCK');
-      e.role = 'Approver';
-      e.decide(rej.id, 'reject', 'Income is below the minimum for this product.', 'ELIGIBILITY');
-    }]
-  ];
-  for (const [d, fn] of steps) {
-    e.advanceTo(d);
-    fn();
-  }
-  e.advanceTo('2026-10-14');
-  e.role = 'Super Admin';
-  return e.s;
-}
-
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = {
-    Engine,
-    setupCatalogue,
-    runFlow,
-    payInst,
-    seedDemo
-  };
+  module.exports = { Engine };
 }
 if (typeof window !== 'undefined') {
-  window.SpectrumEngine = {
-    Engine,
-    setupCatalogue,
-    runFlow,
-    payInst,
-    seedDemo
-  };
-  window.AwamuEngine = window.SpectrumEngine;
+  window.SpectrumEngine = { Engine };
+  window.SpectrumEngine = window.SpectrumEngine;
 }
 
 })();
