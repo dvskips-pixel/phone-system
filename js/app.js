@@ -340,7 +340,7 @@
   }
 
   const TONE = {
-    ok: ['Paid', 'Active', 'Approved', 'Activated', 'Success', 'Verified', 'Customer-Owned', 'Closed', 'Processed', 'Sent', 'Matched', 'Pass', 'Resolved', 'Issued', 'Fully Paid', 'Signed'],
+    ok: ['Paid', 'Active', 'Approved', 'Activated', 'Success', 'Verified', 'Customer-Owned', 'Closed', 'Processed', 'Sent', 'Matched', 'Pass', 'Resolved', 'Issued', 'Fully Paid', 'Signed', 'Deposit Received'],
     warn: ['Due', 'Grace Period', 'Pending', 'Partially Paid', 'Under Review', 'Submitted', 'Deposit Pending', 'Agreement Pending', 'Reserved', 'Ready for Handover', 'Promised', 'Open', 'Retry queued', 'Pending approval', 'Refer', 'Quarantined', 'More Information Required', 'Settlement Pending', 'Ownership Transfer Pending', 'Pending Activation', 'Received', 'Escalated', 'On Hold', 'Awaiting', 'Awaiting signatures'],
     bad: ['Overdue', 'Rejected', 'Failed', 'Collections', 'Disputed', 'Terminated', 'Cancelled', 'Expired', 'Unmatched', 'Declined', 'Reversed', 'Initiation Failed', 'Needs review'],
     info: ['Draft', 'Duplicate', 'Suppressed', 'Inactive', 'Superseded', 'Locked']
@@ -868,7 +868,7 @@
     const work = [
       ...A(['Submitted', 'Under Review', 'On Hold']).map(a => ({ t: `${a.ref}, ${custName(a.customerId)}`, sub: 'Waiting for review or a decision', chip: a.status, act: 'openApp', id: a.id })),
       ...A(['Ready for Handover']).map(a => ({ t: `${a.ref}, ${custName(a.customerId)}`, sub: 'Paid and reserved. Waiting for handover', chip: a.status, act: 'openApp', id: a.id })),
-      ...A(['Agreement Pending', 'Deposit Pending']).map(a => ({ t: `${a.ref}, ${custName(a.customerId)}`, sub: waiting(a), chip: a.status, act: 'openApp', id: a.id })),
+      ...A(['Agreement Pending', 'Deposit Pending', 'Deposit Received']).map(a => ({ t: `${a.ref}, ${custName(a.customerId)}`, sub: waiting(a), chip: a.status, act: 'openApp', id: a.id })),
       ...quar.map(p => ({ t: `${p.id}: received ${$m(p.receivedAmount)}`, sub: `Expected ${$m(p.amount)}. Held for reconciliation`, chip: 'Quarantined', act: 'nav', id: 'payments' })),
       ...evs.map(e => ({ t: `${e.id}: ${e.kind === 'C2B' ? 'paybill notice' : 'callback'}`, sub: e.note, chip: e.status, act: 'nav', id: 'payments' })),
       ...(s.openTasks ? [{ t: `${s.openTasks} collections follow-up task${s.openTasks > 1 ? 's' : ''}`, sub: 'Overdue installments needing contact', chip: 'Open', act: 'nav', id: 'collections' }] : [])
@@ -1082,6 +1082,8 @@
       } else if (a.status === 'Deposit Pending') {
         const L = E.leaseOfApp(a), o = E.depositOutstanding(L);
         if (o > 0) rows.push(appRow(a, `Deposit of ${$m(o)} before you collect your phone`, { extra: btn('stk', 'Pay deposit', { sm: 1, cls: 'primary', d: { app: a.id, purpose: 'deposit' } }) }));
+      } else if (a.status === 'Deposit Received') {
+        rows.push(appRow(a, 'Deposit confirmed. We are reserving your phone for collection'));
       } else if (['Submitted', 'Under Review', 'On Hold', 'Approved'].includes(a.status)) {
         rows.push(appRow(a, 'We are reviewing your application'));
       } else if (a.status === 'More Information Required') {
@@ -1258,7 +1260,7 @@
       low = sb.filter(x => x.low),
       n = s => E.s.devices.filter(d => d.status === s).length,
       ready = A_(['Ready for Handover']),
-      need = A_(['Agreement Pending', 'Deposit Pending']).filter(a => !a.deviceId);
+      need = A_(['Agreement Pending', 'Deposit Pending', 'Deposit Received']).filter(a => !a.deviceId);
     const dev = E.s.devices.find(d => d.id === ui.devId) || E.s.devices[0];
     const alloc = E.s.devices.filter(d => ['Reserved', 'Issued'].includes(d.status));
     const holder = d => {
@@ -1567,7 +1569,7 @@
   }
 
   /* ---------- application view ---------- */
-  const FLOW = ['Draft', 'Submitted', 'Under Review', 'Approved', 'Agreement Pending', 'Deposit Pending', 'Ready for Handover', 'Activated'];
+  const FLOW = ['Draft', 'Submitted', 'Under Review', 'Approved', 'Agreement Pending', 'Deposit Pending', 'Deposit Received', 'Ready for Handover', 'Activated'];
 
   function queueHtml() {
     if (myCust()) return '';
@@ -1623,6 +1625,7 @@
       'On Hold': 'Credit/Risk Officer or Approver: resume the review once the hold reason is cleared',
       'Agreement Pending': g ? `${g.customer ? '' : 'The customer must sign. '}${g.company ? '' : 'A company representative must authorize. '}A phone can be reserved now` : '',
       'Deposit Pending': 'Inventory Officer: reserve a phone if none yet. Customer: pay the deposit',
+      'Deposit Received': 'Inventory Officer: reserve a phone. The deposit has been paid in full',
       'Ready for Handover': 'Inventory Officer: hand the phone over. This is a separate, deliberate step'
     })[a.status] || '';
   }
@@ -1743,6 +1746,9 @@
       act =
         R('device.manage', btn('reserve', a.deviceId ? 'Phone reserved' : 'Reserve a phone', { off: !!a.deviceId })) +
         R('payment.initiate', btn('stk', `Request deposit ${$m(E.depositOutstanding(L))} via M-PESA`, { cls: 'primary', d: { purpose: 'deposit' }, off: E.depositOutstanding(L) <= 0 }));
+    }
+    if (a.status === 'Deposit Received') {
+      act = R('device.manage', btn('reserve', a.deviceId ? 'Phone reserved' : 'Reserve a phone', { off: !!a.deviceId }));
     }
     if (a.status === 'Ready for Handover') {
       act = R('handover', btn('handover', 'Record handover', { cls: 'primary' }) + btn('cancelHandover', 'Cancel handover'));
@@ -2829,7 +2835,7 @@
         onSubmit: v => {
           const du = v.du.split(',').map(x => +x.trim()).filter(x => Number.isInteger(x) && x > 0);
           if (!du.length) throw new Error('Enter at least one duration.');
-          E.updateSettings({
+          const refreshed = E.updateSettings({
             durations: du,
             graceDays: +v.gr,
             reservationDays: +v.rs,
@@ -2843,7 +2849,7 @@
             paybill: v.pb.trim(),
             autoOwnership: v.ao
           });
-          return 'Policy saved.';
+          return refreshed ? `Policy saved. Credit assessments on ${refreshed} open application${refreshed === 1 ? '' : 's'} recalculated under the new policy.` : 'Policy saved.';
         }
       });
     },

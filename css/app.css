@@ -2547,3 +2547,60 @@ details > summary::-webkit-details-marker {
   #appShell .metric-value { font-size: 15px; }
   .quick-action { flex: 1 1 calc(50% - 6px); padding: 0 8px; }
 }
+
+/* ---------- Dark theme: sign-in and remaining fixed-light surfaces ---------- */
+:root[data-theme="dark"] .login-screen {
+  background: var(--ground);
+  color: var(--ink);
+}
+:root[data-theme="dark"] .login-form-panel {
+  background: var(--ground);
+}
+:root[data-theme="dark"] .login-mini-logo {
+  overflow: hidden;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--line), 0 8px 24px rgba(0, 0, 0, .35);
+}
+:root[data-theme="dark"] .login-form h2 { color: var(--ink); }
+:root[data-theme="dark"] .login-subtitle,
+:root[data-theme="dark"] .login-method-note,
+:root[data-theme="dark"] .login-field-hint,
+:root[data-theme="dark"] .login-help,
+:root[data-theme="dark"] .login-accounts { color: var(--soft); }
+:root[data-theme="dark"] .login-field,
+:root[data-theme="dark"] .forgot-field { color: var(--ink); }
+:root[data-theme="dark"] .login-field input,
+:root[data-theme="dark"] .forgot-field input {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--line);
+}
+:root[data-theme="dark"] .login-field input::placeholder,
+:root[data-theme="dark"] .forgot-field input::placeholder { color: var(--muted); }
+:root[data-theme="dark"] .login-inline-link,
+:root[data-theme="dark"] .login-accounts summary,
+:root[data-theme="dark"] .forgot-back { color: var(--brand); }
+:root[data-theme="dark"] .login-password-toggle { color: var(--soft); }
+:root[data-theme="dark"] .login-account-list { border-color: var(--line); }
+:root[data-theme="dark"] .login-account-list table { background: var(--surface); }
+:root[data-theme="dark"] .login-account-list th,
+:root[data-theme="dark"] .login-account-list td { border-bottom-color: var(--line); }
+:root[data-theme="dark"] .login-account-list th {
+  background: var(--mute-bg);
+  color: var(--soft);
+}
+:root[data-theme="dark"] .login-account-list code { color: var(--ink); }
+:root[data-theme="dark"] .login-error { color: var(--bad); }
+:root[data-theme="dark"] .forgot-screen,
+:root[data-theme="dark"] .forgot-panel {
+  background: var(--ground);
+  color: var(--ink);
+}
+:root[data-theme="dark"] .forgot-form h1 { color: var(--ink); }
+:root[data-theme="dark"] .forgot-subtitle,
+:root[data-theme="dark"] .forgot-notice { color: var(--soft); }
+:root[data-theme="dark"] .forgot-field b { color: var(--bad); }
+:root[data-theme="dark"] .role-chip select option {
+  background: var(--surface);
+  color: var(--ink);
+}

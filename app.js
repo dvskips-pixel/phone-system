@@ -340,7 +340,7 @@
   }
 
   const TONE = {
-    ok: ['Paid', 'Active', 'Approved', 'Activated', 'Success', 'Verified', 'Customer-Owned', 'Closed', 'Processed', 'Sent', 'Matched', 'Pass', 'Resolved', 'Issued', 'Fully Paid', 'Signed'],
+    ok: ['Paid', 'Active', 'Approved', 'Activated', 'Success', 'Verified', 'Customer-Owned', 'Closed', 'Processed', 'Sent', 'Matched', 'Pass', 'Resolved', 'Issued', 'Fully Paid', 'Signed', 'Deposit Received'],
     warn: ['Due', 'Grace Period', 'Pending', 'Partially Paid', 'Under Review', 'Submitted', 'Deposit Pending', 'Agreement Pending', 'Reserved', 'Ready for Handover', 'Promised', 'Open', 'Retry queued', 'Pending approval', 'Refer', 'Quarantined', 'More Information Required', 'Settlement Pending', 'Ownership Transfer Pending', 'Pending Activation', 'Received', 'Escalated', 'On Hold', 'Awaiting', 'Awaiting signatures'],
     bad: ['Overdue', 'Rejected', 'Failed', 'Collections', 'Disputed', 'Terminated', 'Cancelled', 'Expired', 'Unmatched', 'Declined', 'Reversed', 'Initiation Failed', 'Needs review'],
     info: ['Draft', 'Duplicate', 'Suppressed', 'Inactive', 'Superseded', 'Locked']
@@ -635,11 +635,7 @@
     const currentPage = NAV.find(([key]) => key === ui.view || (key === 'leases' && ui.view === 'lease') || (key === 'applications' && ui.view === 'app'));
 
     $('#sidebarBrand').innerHTML = `<button class="brand" data-act="nav" data-id="overview" aria-label="Spectrum Credit overview">
-      <span class="brand-copy">
-        <span class="brand-name"><span>Spectrum</span></span>
-        <span class="brand-name-credit">CREDIT LIMITED</span>
-        <span class="brand-subtitle">We Don't Just Lend. We Empower.</span>
-      </span>
+      <img class="brand-logo sidebar-logo" src="assets/images/spectrum-credit-logo.png" alt="">
     </button>`;
 
     $('#sidebarSearch').innerHTML = `<div class="search-box" role="search">
@@ -677,7 +673,7 @@
     };
 
     $('#nav').innerHTML =
-      NAV.filter(([k]) => (k !== 'staff' || ['Super Admin', 'Senior Approver'].includes(E.role)) && (!['systemConfig', 'roles', 'audit'].includes(k) || E.role === 'Super Admin') && (E.role !== 'Customer' || CUSTOMER_VIEWS.includes(k)))
+      NAV.filter(([k]) => (E.role !== 'Inventory Officer' || !['applications', 'leases', 'payments', 'collections'].includes(k)) && (k !== 'staff' || ['Super Admin', 'Senior Approver'].includes(E.role)) && (!['systemConfig', 'roles', 'audit'].includes(k) || E.role === 'Super Admin') && (E.role !== 'Customer' || CUSTOMER_VIEWS.includes(k)))
         .map(([k, l]) => {
           const on = ui.view === k || (k === 'leases' && ui.view === 'lease') || (k === 'applications' && ui.view === 'app');
           const n = cnt[k];
@@ -698,7 +694,7 @@
       $('#loginScreen').innerHTML = `<section class="forgot-screen">
         <section class="login-brand-panel" aria-label="Spectrum Credit">
           <div class="login-brand-copy">
-            <div class="login-brand-logo" aria-label="Spectrum Credit Limited"><span class="brand-name"><span>Spectrum</span></span><span class="brand-name-credit">CREDIT LIMITED</span><span class="brand-subtitle">We Don't Just Lend. We Empower.</span></div>
+            <div class="login-brand-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.png" alt=""></div>
             <h1>Your lease operations, in one place.</h1>
             <p>Manage phone-finance applications, active leases, repayments and collections.</p>
           </div>
@@ -719,22 +715,14 @@
     const magicLinkLogin = ui.loginMethod === 'magic';
     $('#loginScreen').innerHTML = `<section class="login-brand-panel" aria-label="Spectrum Credit">
       <div class="login-brand-copy">
-        <div class="login-brand-logo" aria-label="Spectrum Credit Limited">
-          <span class="brand-name"><span>Spectrum</span></span>
-          <span class="brand-name-credit">CREDIT LIMITED</span>
-          <span class="brand-subtitle">We Don't Just Lend. We Empower.</span>
-        </div>
+        <div class="login-brand-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.png" alt=""></div>
         <h1>Your lease operations, in one place.</h1>
         <p>Manage phone-finance applications, active leases, repayments and collections.</p>
       </div>
     </section>
     <section class="login-form-panel">
       <form class="login-form" id="loginForm">
-        <div class="login-mini-logo" aria-label="Spectrum Credit Limited">
-          <span class="brand-name"><span>Spectrum</span></span>
-          <span class="brand-name-credit">CREDIT LIMITED</span>
-          <span class="brand-subtitle">We Don't Just Lend. We Empower.</span>
-        </div>
+        <div class="login-mini-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.png" alt=""></div>
         <h2>Welcome Back</h2>
         <p class="login-subtitle">Please sign in to your account</p>
         <div class="login-methods" role="group" aria-label="Choose a sign-in method">
@@ -880,7 +868,7 @@
     const work = [
       ...A(['Submitted', 'Under Review', 'On Hold']).map(a => ({ t: `${a.ref}, ${custName(a.customerId)}`, sub: 'Waiting for review or a decision', chip: a.status, act: 'openApp', id: a.id })),
       ...A(['Ready for Handover']).map(a => ({ t: `${a.ref}, ${custName(a.customerId)}`, sub: 'Paid and reserved. Waiting for handover', chip: a.status, act: 'openApp', id: a.id })),
-      ...A(['Agreement Pending', 'Deposit Pending']).map(a => ({ t: `${a.ref}, ${custName(a.customerId)}`, sub: waiting(a), chip: a.status, act: 'openApp', id: a.id })),
+      ...A(['Agreement Pending', 'Deposit Pending', 'Deposit Received']).map(a => ({ t: `${a.ref}, ${custName(a.customerId)}`, sub: waiting(a), chip: a.status, act: 'openApp', id: a.id })),
       ...quar.map(p => ({ t: `${p.id}: received ${$m(p.receivedAmount)}`, sub: `Expected ${$m(p.amount)}. Held for reconciliation`, chip: 'Quarantined', act: 'nav', id: 'payments' })),
       ...evs.map(e => ({ t: `${e.id}: ${e.kind === 'C2B' ? 'paybill notice' : 'callback'}`, sub: e.note, chip: e.status, act: 'nav', id: 'payments' })),
       ...(s.openTasks ? [{ t: `${s.openTasks} collections follow-up task${s.openTasks > 1 ? 's' : ''}`, sub: 'Overdue installments needing contact', chip: 'Open', act: 'nav', id: 'collections' }] : [])
@@ -901,11 +889,12 @@
         <p class="intro">${overviewIntro}</p>
       </div>
     </div>
-    <div class="metrics">
-      <div class="metric-card"><h2>Outstanding receivables</h2><p class="metric-value">${$m(s.outstanding)}</p><p class="metric-note">${s.activeLeases} active leases</p></div>
+    <div class="metrics admin-metrics">
+      <div class="metric-card"><h2>Outstanding</h2><p class="metric-value">${$m(s.outstanding)}</p><p class="metric-note">Still to collect</p></div>
+      <div class="metric-card"><h2>Active leases</h2><p class="metric-value">${s.activeLeases}</p><p class="metric-note">Leases in force</p></div>
       <div class="metric-card"><h2>Collected this month</h2><p class="metric-value">${$m(s.collectedMonth)}</p><p class="metric-note positive">Net of reversals</p></div>
       <div class="metric-card"><h2>Overdue</h2><p class="metric-value ${s.overdueAmt ? 'danger' : ''}">${$m(s.overdueAmt)}</p><p class="metric-note ${s.overdueAmt ? '' : 'positive'}">${s.overdueN ? `${s.overdueN} installment${s.overdueN > 1 ? 's' : ''} past grace` : 'Nothing past grace'}</p></div>
-      <div class="metric-card"><h2>Needs attention</h2><p class="metric-value">${attn}</p><p class="metric-note">Applications, exceptions and follow-ups</p></div>
+      <div class="metric-card"><h2>Needs attention</h2><p class="metric-value">${attn}</p><p class="metric-note">Decisions and handovers</p></div>
     </div>
     <div class="lower-grid">
       <div class="content-card"><div class="card-heading"><h2>Review queue</h2></div>${work.length ? work.map(w => `<div class="work"><span><button class="link" data-act="${w.act}" data-id="${w.id}">${esc(w.t)}</button><span class="sub">${esc(w.sub)}</span></span>${chip(w.chip)}</div>`).join('') : `<div class="empty-state"><p><strong>No items are waiting for review.</strong></p></div>`}</div>
@@ -1093,6 +1082,8 @@
       } else if (a.status === 'Deposit Pending') {
         const L = E.leaseOfApp(a), o = E.depositOutstanding(L);
         if (o > 0) rows.push(appRow(a, `Deposit of ${$m(o)} before you collect your phone`, { extra: btn('stk', 'Pay deposit', { sm: 1, cls: 'primary', d: { app: a.id, purpose: 'deposit' } }) }));
+      } else if (a.status === 'Deposit Received') {
+        rows.push(appRow(a, 'Deposit confirmed. We are reserving your phone for collection'));
       } else if (['Submitted', 'Under Review', 'On Hold', 'Approved'].includes(a.status)) {
         rows.push(appRow(a, 'We are reviewing your application'));
       } else if (a.status === 'More Information Required') {
@@ -1269,7 +1260,7 @@
       low = sb.filter(x => x.low),
       n = s => E.s.devices.filter(d => d.status === s).length,
       ready = A_(['Ready for Handover']),
-      need = A_(['Agreement Pending', 'Deposit Pending']).filter(a => !a.deviceId);
+      need = A_(['Agreement Pending', 'Deposit Pending', 'Deposit Received']).filter(a => !a.deviceId);
     const dev = E.s.devices.find(d => d.id === ui.devId) || E.s.devices[0];
     const alloc = E.s.devices.filter(d => ['Reserved', 'Issued'].includes(d.status));
     const holder = d => {
@@ -1578,7 +1569,7 @@
   }
 
   /* ---------- application view ---------- */
-  const FLOW = ['Draft', 'Submitted', 'Under Review', 'Approved', 'Agreement Pending', 'Deposit Pending', 'Ready for Handover', 'Activated'];
+  const FLOW = ['Draft', 'Submitted', 'Under Review', 'Approved', 'Agreement Pending', 'Deposit Pending', 'Deposit Received', 'Ready for Handover', 'Activated'];
 
   function queueHtml() {
     if (myCust()) return '';
@@ -1634,6 +1625,7 @@
       'On Hold': 'Credit/Risk Officer or Approver: resume the review once the hold reason is cleared',
       'Agreement Pending': g ? `${g.customer ? '' : 'The customer must sign. '}${g.company ? '' : 'A company representative must authorize. '}A phone can be reserved now` : '',
       'Deposit Pending': 'Inventory Officer: reserve a phone if none yet. Customer: pay the deposit',
+      'Deposit Received': 'Inventory Officer: reserve a phone. The deposit has been paid in full',
       'Ready for Handover': 'Inventory Officer: hand the phone over. This is a separate, deliberate step'
     })[a.status] || '';
   }
@@ -1755,6 +1747,9 @@
         R('device.manage', btn('reserve', a.deviceId ? 'Phone reserved' : 'Reserve a phone', { off: !!a.deviceId })) +
         R('payment.initiate', btn('stk', `Request deposit ${$m(E.depositOutstanding(L))} via M-PESA`, { cls: 'primary', d: { purpose: 'deposit' }, off: E.depositOutstanding(L) <= 0 }));
     }
+    if (a.status === 'Deposit Received') {
+      act = R('device.manage', btn('reserve', a.deviceId ? 'Phone reserved' : 'Reserve a phone', { off: !!a.deviceId }));
+    }
     if (a.status === 'Ready for Handover') {
       act = R('handover', btn('handover', 'Record handover', { cls: 'primary' }) + btn('cancelHandover', 'Cancel handover'));
     }
@@ -1851,8 +1846,8 @@
   }
 
   function staffPositionsPanel() {
-    const positions = (E.s.staffPositions || []).map(position => `<span style="display:inline-flex;align-items:center;gap:10px;padding:5px 8px 5px 13px;border-radius:999px;background:#eef3f8;color:#657791;font-weight:700;letter-spacing:.02em">${esc(position.name)}<button type="button" class="btn" data-act="staffPositionRemove" data-id="${esc(position.id)}" aria-label="Remove ${esc(position.name)}" title="Remove position" style="min-width:32px;height:30px;padding:0 9px;border:1px solid #d7e0e9;background:#fff;color:#334155;border-radius:8px">×</button></span>`).join('');
-    return `<div class="panel flat" style="margin-top:20px;padding:0;overflow:hidden"><div style="padding:16px 20px;border-bottom:1px solid var(--line,#dce5ef);display:flex;align-items:center;gap:14px"><h2 style="margin:0">Positions</h2></div><div style="padding:22px 26px 24px"><div style="display:flex;align-items:center;gap:12px;margin-bottom:20px"><input id="staffPositionInput" type="text" aria-label="Add a position" placeholder="Add a position" style="width:min(100%,262px);height:48px;padding:0 12px;border:1px solid #d1d5db;border-radius:10px;font:inherit"><button type="button" class="btn primary" data-act="staffPositionAdd" aria-label="Add position" title="Add position" style="height:48px;min-width:64px;font-size:22px">+</button></div><div style="display:flex;flex-wrap:wrap;gap:10px 12px">${positions || '<span class="muted">No positions yet. Add a position above.</span>'}</div></div></div>`;
+    const positions = (E.s.staffPositions || []).map(position => `<span style="display:inline-flex;align-items:center;gap:10px;padding:5px 8px 5px 13px;border-radius:999px;background:var(--mute-bg);color:var(--mute);font-weight:700;letter-spacing:.02em">${esc(position.name)}<button type="button" class="btn" data-act="staffPositionRemove" data-id="${esc(position.id)}" aria-label="Remove ${esc(position.name)}" title="Remove position" style="min-width:32px;height:30px;padding:0 9px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:8px">×</button></span>`).join('');
+    return `<div class="panel flat" style="margin-top:20px;padding:0;overflow:hidden"><div style="padding:16px 20px;border-bottom:1px solid var(--line,#dce5ef);display:flex;align-items:center;gap:14px"><h2 style="margin:0">Positions</h2></div><div style="padding:22px 26px 24px"><div style="display:flex;align-items:center;gap:12px;margin-bottom:20px"><input id="staffPositionInput" type="text" aria-label="Add a position" placeholder="Add a position" style="width:min(100%,262px);height:48px;padding:0 12px;border:1px solid var(--line);border-radius:10px;font:inherit;color:var(--ink);background:var(--surface)"><button type="button" class="btn primary" data-act="staffPositionAdd" aria-label="Add position" title="Add position" style="height:48px;min-width:64px;font-size:22px">+</button></div><div style="display:flex;flex-wrap:wrap;gap:10px 12px">${positions || '<span class="muted">No positions yet. Add a position above.</span>'}</div></div></div>`;
   }
 
   function makerCheckerPanel() {
@@ -1978,7 +1973,7 @@
     const phones = pend
       .map(
         p =>
-          `<div class="phone"><p><b>M-PESA prompt on ${esc(p.phone)}</b><br>Pay ${$m(p.amount)} to Spectrum Credit Limited for ${p.purpose} ${esc(p.leaseId)}? Enter your PIN.</p><div class="row">${btn('simPay', 'Enter PIN and pay', { cls: 'primary', sm: 1, d: { id: p.id } })}${btn('simCode', 'Cancel', { sm: 1, d: { id: p.id, code: 1032 } })}${btn('simCode', 'No response', { sm: 1, d: { id: p.id, code: 1037 } })}${btn('simCode', 'Insufficient funds', { sm: 1, d: { id: p.id, code: 1 } })}${btn('simWrong', 'Pay a different amount', { sm: 1, d: { id: p.id } })}${btn('simSpoof', 'Send a forged callback', { sm: 1, d: { id: p.id } })}</div></div>`
+          `<div class="phone"><p><b>M-PESA prompt on ${esc(p.phone)}</b><br>Pay ${$m(p.amount)} to Spectrum Credit Limited for ${p.purpose} ${esc(p.leaseId)}? Enter your PIN.</p><div class="row">${btn('simPay', 'Enter PIN and pay', { cls: 'primary', sm: 1, d: { id: p.id } })}${btn('simCode', 'Cancel', { sm: 1, d: { id: p.id, code: 1032 } })}${btn('simCode', 'No response', { sm: 1, d: { id: p.id, code: 1037 } })}${btn('simCode', 'Insufficient funds', { sm: 1, d: { id: p.id, code: 1 } })}${btn('simWrong', 'Pay a different amount', { sm: 1, d: { id: p.id } })}</div></div>`
 
       )
       .join('');
@@ -2666,9 +2661,6 @@
         }
       });
     },
-    simSpoof(el) {
-      run(() => E.simPay(el.dataset.id, { authentic: false }), 'A forged callback was rejected and logged.');
-    },
     replay(el) {
       run(() => {
         const ev = E.s.events.slice().reverse().find(e => e.paymentId === el.dataset.id && e.payload.ResultCode === 0);
@@ -2843,7 +2835,7 @@
         onSubmit: v => {
           const du = v.du.split(',').map(x => +x.trim()).filter(x => Number.isInteger(x) && x > 0);
           if (!du.length) throw new Error('Enter at least one duration.');
-          E.updateSettings({
+          const refreshed = E.updateSettings({
             durations: du,
             graceDays: +v.gr,
             reservationDays: +v.rs,
@@ -2857,7 +2849,7 @@
             paybill: v.pb.trim(),
             autoOwnership: v.ao
           });
-          return 'Policy saved.';
+          return refreshed ? `Policy saved. Credit assessments on ${refreshed} open application${refreshed === 1 ? '' : 's'} recalculated under the new policy.` : 'Policy saved.';
         }
       });
     },

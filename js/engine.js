@@ -299,6 +299,17 @@ class Engine {
     this.need('settings');
     Object.assign(this.s.settings, o);
     this.log('SETTINGS', 'policy', JSON.stringify(o));
+    const policyKeys = ['exposureLimit', 'affordability', 'maxDsr', 'minIncome', 'minAge', 'maxActiveLeases', 'premiumThreshold', 'premiumMinIncome'];
+    if (!policyKeys.some(k => k in o)) return 0;
+    let refreshed = 0;
+    for (const a of this.s.apps) {
+      if (a.assessment && a.assessment.inputs && ['Submitted', 'Under Review', 'On Hold', 'More Information Required'].includes(a.status)) {
+        this.computeAssessment(a);
+        refreshed++;
+      }
+    }
+    if (refreshed) this.log('SETTINGS', 'policy', `Recalculated credit assessments for ${refreshed} open application(s) under the updated policy`);
+    return refreshed;
   }
 
   /* ---------- customers ---------- */
@@ -429,7 +440,7 @@ class Engine {
   reserveDevice(appId, devId) {
     this.need('device.manage');
     const a = this.app(appId), d = this.device(devId);
-    if (!['Agreement Pending', 'Deposit Pending'].includes(a.status)) {
+    if (!['Agreement Pending', 'Deposit Pending', 'Deposit Received'].includes(a.status)) {
       this.fail(`Application is ${a.status}. A phone can be reserved once the application is approved.`);
     }
     if (a.deviceId) this.fail('A device is already reserved for this application.');
@@ -1012,9 +1023,16 @@ class Engine {
   checkReady(a) {
     const L = this.leaseOfApp(a);
     if (!L) return;
-    if (a.status === 'Deposit Pending' && this.depositOutstanding(L) <= 0 && a.deviceId) {
+    const paid = this.depositOutstanding(L) <= 0;
+    if (a.status === 'Deposit Pending' && paid) {
+      if (a.deviceId) {
+        this.setApp(a, 'Ready for Handover', 'Deposit verified and device reserved');
+      } else {
+        this.setApp(a, 'Deposit Received', 'Deposit received in full. Awaiting device reservation');
+      }
+    } else if (a.status === 'Deposit Received' && paid && a.deviceId) {
       this.setApp(a, 'Ready for Handover', 'Deposit verified and device reserved');
-    } else if (a.status === 'Ready for Handover' && this.depositOutstanding(L) > 0) {
+    } else if (['Deposit Received', 'Ready for Handover'].includes(a.status) && !paid) {
       this.setApp(a, 'Deposit Pending', 'Deposit no longer fully satisfied');
     }
   }
@@ -1052,6 +1070,7 @@ class Engine {
     if (a.status !== 'Ready for Handover') this.fail('Only a pending handover can be cancelled.');
     this.releaseDevice(a, reason || 'handover cancelled');
     this.setApp(a, 'Deposit Pending', 'Handover cancelled: ' + (reason || 'no reason'));
+    this.checkReady(a);
   }
 
   /* ---------- ledger-derived balances ---------- */
@@ -1253,7 +1272,7 @@ class Engine {
     if (!['deposit', 'installment', 'settlement'].includes(purpose)) this.fail('Unknown payment purpose.');
     let amount, target = null;
     if (purpose === 'deposit') {
-      if (!['Deposit Pending', 'Ready for Handover'].includes(a.status)) {
+      if (!['Deposit Pending', 'Deposit Received', 'Ready for Handover'].includes(a.status)) {
         this.fail('Deposit cannot be collected at this stage.');
       }
       amount = this.depositOutstanding(L);
