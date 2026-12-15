@@ -67,7 +67,7 @@
     });
   }
 
-  function loadEngine() {
+  async function loadEngine() {
     try {
       let raw = localStorage.getItem(KEY);
       if (raw) {
@@ -82,6 +82,19 @@
       // Drop earlier seeded/demo state when migrating to the clean workspace.
       localStorage.removeItem('spectrum-credit-state-v3');
       localStorage.removeItem('Spectrum-credit-state-v3');
+      // No local state — try to load bundled seed data so visitors see demo content.
+      try {
+        const resp = await fetch('data/seed-state.json', { cache: 'no-cache' });
+        if (resp.ok) {
+          const s = await resp.json();
+          if (s && s.v === 3) {
+            console.log('Loaded seed state from data/seed-state.json');
+            return new Engine(s);
+          }
+        }
+      } catch (e) {
+        console.warn('Could not load seed state:', e);
+      }
     } catch (e) {
       console.warn('Failed to load state from localStorage:', e);
     }
@@ -3206,29 +3219,32 @@
   }
 
   // Initialize
-  E = loadEngine();
-  try {
-    if (localStorage.getItem(AUDIT_CLEAR_KEY) !== '1') {
-      E.s.audit = [];
-      if (Array.isArray(E.s.systemConfigAudit)) E.s.systemConfigAudit = [];
-      localStorage.setItem(AUDIT_CLEAR_KEY, '1');
+  (async () => {
+    E = await loadEngine();
+    try {
+      if (localStorage.getItem(AUDIT_CLEAR_KEY) !== '1') {
+        E.s.audit = [];
+        if (Array.isArray(E.s.systemConfigAudit)) E.s.systemConfigAudit = [];
+        localStorage.setItem(AUDIT_CLEAR_KEY, '1');
+      }
+    } catch (e) {
+      console.warn('Could not clear stored audit history:', e);
     }
-  } catch (e) {
-    console.warn('Could not clear stored audit history:', e);
-  }
-  let savedTheme = null;
-  try { savedTheme = localStorage.getItem(THEME_KEY); } catch (e) { console.warn('Could not load theme preference.', e); }
-  applyTheme(savedTheme || (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
-  // Add Super Admin as a maker-checker reviewer when migrating the prior default.
-  if (Array.isArray(E.s.perms['adjust.approve']) && E.s.perms['adjust.approve'].length === 1 && E.s.perms['adjust.approve'][0] === 'Finance Approver') {
-    E.s.perms['adjust.approve'].push('Super Admin');
-  }
-  E.role = 'Super Admin';
-  ensureStaffRecords();
-  ensureSystemConfig();
-  E.s.perms['audit.view'] = ['Super Admin'];
-  syncStaffPools();
-  save();
+    let savedTheme = null;
+    try { savedTheme = localStorage.getItem(THEME_KEY); } catch (e) { console.warn('Could not load theme preference.', e); }
+    applyTheme(savedTheme || (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+    // Add Super Admin as a maker-checker reviewer when migrating the prior default.
+    if (Array.isArray(E.s.perms['adjust.approve']) && E.s.perms['adjust.approve'].length === 1 && E.s.perms['adjust.approve'][0] === 'Finance Approver') {
+      E.s.perms['adjust.approve'].push('Super Admin');
+    }
+    E.role = 'Super Admin';
+    ensureStaffRecords();
+    ensureSystemConfig();
+    E.s.perms['audit.view'] = ['Super Admin'];
+    syncStaffPools();
+    save();
+    render();
+  })();
   render();
   setInterval(showTime, 1000);
 })();
