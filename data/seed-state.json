@@ -1,0 +1,1987 @@
+{
+  "v": 3,
+  "date": "2026-10-14",
+  "perms": {
+    "customer.register": [
+      "Sales Agent"
+    ],
+    "app.create": [
+      "Sales Agent",
+      "Customer"
+    ],
+    "app.submit": [
+      "Sales Agent",
+      "Customer"
+    ],
+    "kyc.verify": [
+      "Credit/Risk Officer",
+      "KYC Service"
+    ],
+    "app.refer": [
+      "Credit/Risk Officer",
+      "Approver",
+      "Senior Approver",
+      "Super Admin"
+    ],
+    "app.decide": [
+      "Approver",
+      "Senior Approver",
+      "Super Admin"
+    ],
+    "app.cancel": [
+      "Sales Agent",
+      "Customer",
+      "Approver",
+      "Senior Approver"
+    ],
+    "risk.view": [
+      "Credit/Risk Officer",
+      "Approver",
+      "Senior Approver",
+      "Auditor",
+      "Compliance Officer",
+      "Super Admin"
+    ],
+    "pricing.manage": [
+      "Super Admin",
+      "Product Admin"
+    ],
+    "pricing.activate": [
+      "Super Admin",
+      "Product Admin"
+    ],
+    "settings": [
+      "Super Admin"
+    ],
+    "perms.manage": [
+      "Super Admin"
+    ],
+    "device.manage": [
+      "Inventory Officer"
+    ],
+    "handover": [
+      "Inventory Officer"
+    ],
+    "agreement.generate": [
+      "Sales Agent",
+      "Approver",
+      "Senior Approver",
+      "Super Admin"
+    ],
+    "agreement.accept": [
+      "Customer",
+      "Sales Agent"
+    ],
+    "agreement.authorize": [
+      "Approver",
+      "Senior Approver",
+      "Super Admin"
+    ],
+    "payment.initiate": [
+      "Customer",
+      "Sales Agent",
+      "Collections Officer",
+      "Finance Officer"
+    ],
+    "payment.reconcile": [
+      "Finance Officer"
+    ],
+    "adjust.request": [
+      "Finance Officer"
+    ],
+    "adjust.approve": [
+      "Finance Approver",
+      "Super Admin"
+    ],
+    "staff.changes.approve": [
+      "Senior Approver"
+    ],
+    "collections.record": [
+      "Collections Officer"
+    ],
+    "dispute.manage": [
+      "Finance Officer",
+      "Collections Officer"
+    ],
+    "ownership.transfer": [
+      "Finance Officer",
+      "Super Admin"
+    ],
+    "audit.view": [
+      "Super Admin"
+    ],
+    "phone.answer": [
+      "Collections Officer",
+      "Sales Agent",
+      "Super Admin"
+    ],
+    "phone.call": [
+      "Collections Officer",
+      "Sales Agent",
+      "Approver",
+      "Senior Approver",
+      "Super Admin"
+    ],
+    "phone.message": [
+      "Collections Officer",
+      "Sales Agent",
+      "Super Admin"
+    ],
+    "phone.manage": [
+      "Super Admin"
+    ]
+  },
+  "seq": {
+    "STF": 2,
+    "ASN": 2,
+    "POS": 9,
+    "SCR": 1,
+    "AUD": 47,
+    "PRC": 1,
+    "DEV": 4,
+    "CUS": 1,
+    "APP": 2,
+    "DEC": 1,
+    "AGR": 2,
+    "LSE": 1,
+    "PAY": 1,
+    "RCP": 1,
+    "EVT": 1,
+    "LED": 1
+  },
+  "settings": {
+    "durations": [
+      3,
+      6,
+      9,
+      12
+    ],
+    "graceDays": 3,
+    "reminderOffsets": [
+      -3,
+      0,
+      1,
+      2,
+      3
+    ],
+    "reservationDays": 7,
+    "approverLimit": 6000000,
+    "affordability": 40,
+    "minAge": 18,
+    "escalationDays": 14,
+    "oneActiveApp": true,
+    "company": "Spectrum Credit Limited",
+    "paybill": "400200",
+    "seniorLimit": 250000000,
+    "exposureLimit": 18000000,
+    "maxDsr": 60,
+    "minIncome": 1000000,
+    "premiumThreshold": 4000000,
+    "premiumMinIncome": 3500000,
+    "maxActiveLeases": 2,
+    "reviewSlaDays": 2,
+    "autoOwnership": true,
+    "agents": [
+      "Dan Kirui"
+    ],
+    "officers": [],
+    "lowStock": 2,
+    "clauses": {
+      "payment": "The deposit and each installment are paid by M-PESA. Pay when prompted by an STK Push sent to {phone}, or pay to Paybill {paybill} using your lease number as the account number. The amount on every prompt comes from this agreement. A payment counts only after M-PESA confirms it.",
+      "late": "Each installment has a grace period of {grace} calendar days after its due date. If it is still unpaid after the grace period it is marked overdue and our collections team will contact you. No late fee or penalty is charged under this agreement. The unpaid amount stays payable.",
+      "warranty": "The phone carries the manufacturer's warranty for its model. Until ownership transfers, the phone remains the property of {company}. You must keep it in good condition and report loss, theft or damage within 48 hours. Loss or damage does not cancel your remaining installments unless we agree in writing.",
+      "dispute": "If you believe a payment or charge is wrong, tell us in writing or by phone. We will record the dispute, review the payment history and reply within 14 days. Payment records are never deleted while a dispute is investigated. Unresolved disputes may be taken to the courts of Kenya.",
+      "completion": "Ownership of the phone transfers to you once the deposit and every installment are paid and confirmed, and no payment or dispute is unresolved. We will issue a completion certificate that records the transfer date.",
+      "cancellation": "You may cancel before the phone is handed over. Any deposit you have paid will be refunded in full after verification, because this agreement states no cancellation charge. After handover the lease ends only by early settlement or termination.",
+      "early": "You may settle early at any time. The settlement amount is the unpaid balance of the installments, less any credit we hold for you. No penalty is added and no rebate is promised, because neither is in this agreement. A settlement quote is available on request.",
+      "termination": "We may end the lease if an installment stays unpaid after the grace period and after written notice that gives you a reasonable time to pay. On termination the phone must be returned in reasonable condition, and amounts already paid are accounted for under applicable law."
+    }
+  },
+  "products": [
+    {
+      "id": "SAL- D23-123",
+      "code": "SAL- D23-123",
+      "brand": "Samsung",
+      "model": "Galaxy",
+      "storage": "265",
+      "condition": "New",
+      "cashPrice": 10000000,
+      "status": "Active"
+    }
+  ],
+  "pricings": [
+    {
+      "id": "PRC-0001",
+      "productId": "SAL- D23-123",
+      "months": 12,
+      "total": 13000000,
+      "depositType": "fixed",
+      "depositValue": 1200000,
+      "frequency": "Monthly",
+      "graceDays": 3,
+      "reminderOffsets": [
+        -3,
+        0,
+        1,
+        2,
+        3
+      ],
+      "from": "2026-10-14",
+      "to": null,
+      "status": "Active",
+      "version": 1,
+      "createdBy": "Super Admin",
+      "supersedes": null,
+      "approvedBy": "Super Admin",
+      "approvedAt": "2026-10-14"
+    }
+  ],
+  "customers": [
+    {
+      "id": "CUS-0001",
+      "name": "Davis Kirui",
+      "idNo": "31720256",
+      "idType": "National ID",
+      "phone": "254711150571",
+      "dob": "1994-01-19",
+      "address": "Nairobi",
+      "county": "Nairobi",
+      "alternativeContact": {
+        "name": "Dan kemboi",
+        "relationship": "Sibling",
+        "phone": "254758314217",
+        "email": "",
+        "reason": "Next of kin policy",
+        "note": "good"
+      },
+      "employment": {
+        "type": "Self-employed or business owner",
+        "name": "na",
+        "position": "na",
+        "months": 80000,
+        "location": "nairobi"
+      },
+      "kyc": {
+        "status": "Verified",
+        "by": "KYC Service",
+        "at": "2026-10-14",
+        "note": "Automated check: ID format, phone and age matched by the verification service"
+      },
+      "registeringAgent": "Sales Agent",
+      "consent": {
+        "given": true,
+        "privacyNoticeVersion": "1.0",
+        "identityAndCreditChecks": true,
+        "marketingSms": true,
+        "at": "2026-10-14"
+      },
+      "createdAt": "2026-10-14"
+    }
+  ],
+  "apps": [
+    {
+      "id": "APP-0001",
+      "ref": "APP-0001",
+      "customerId": "CUS-0001",
+      "pricingId": "PRC-0001",
+      "status": "Cancelled",
+      "docs": {
+        "nationalId": {
+          "name": "logo-2.png",
+          "sizeKB": 112,
+          "at": "2026-10-14"
+        },
+        "proofIncome": {
+          "name": "Spectrum_Simu-2.pdf",
+          "sizeKB": 53,
+          "at": "2026-10-14"
+        }
+      },
+      "assessment": {
+        "inputs": {
+          "income": 15000000,
+          "source": "Business",
+          "obligations": 0,
+          "cashflow": 15000000,
+          "fraudSuspected": false,
+          "notes": ""
+        },
+        "by": "Credit/Risk Officer",
+        "at": "2026-10-14",
+        "basis": 15000000,
+        "inst": 983337,
+        "ratio": 6.6,
+        "dsr": 6.6,
+        "disposable": 15000000,
+        "hist": {
+          "leases": 0,
+          "closed": 0,
+          "installments": 0,
+          "onTime": 0,
+          "late": 0,
+          "maxDaysLate": 0,
+          "currentOverdue": 0,
+          "activeLeases": 0,
+          "exposure": 0,
+          "disputes": 0
+        },
+        "flags": [],
+        "elig": [
+          {
+            "rule": "Customer is at least 18 years old",
+            "ok": true
+          },
+          {
+            "rule": "Income basis is at least KES 10,000 a month",
+            "ok": true
+          },
+          {
+            "rule": "Leases above KES 40,000 need income of KES 35,000 or more",
+            "ok": true
+          },
+          {
+            "rule": "No installment overdue beyond grace on an existing lease",
+            "ok": true
+          },
+          {
+            "rule": "No more than 2 active leases",
+            "ok": true
+          }
+        ],
+        "comps": [
+          {
+            "name": "Identity verification",
+            "pts": 15,
+            "max": 15,
+            "basis": "KYC is verified"
+          },
+          {
+            "name": "Affordability",
+            "pts": 25,
+            "max": 25,
+            "basis": "Installment is 6.6% of income (limit 40%)"
+          },
+          {
+            "name": "Repayment capacity",
+            "pts": 15,
+            "max": 15,
+            "basis": "Obligations plus installment are 6.6% of income (limit 60%)"
+          },
+          {
+            "name": "Payment history with us",
+            "pts": 12,
+            "max": 20,
+            "basis": "No history. Scored neutral"
+          },
+          {
+            "name": "Fraud and duplicates",
+            "pts": 15,
+            "max": 15,
+            "basis": "No indicators found"
+          },
+          {
+            "name": "Risk limits",
+            "pts": 0,
+            "max": 10,
+            "basis": "Exposure after approval KES 130,000 (limit KES 120,000)"
+          }
+        ],
+        "score": 82,
+        "band": "Low risk",
+        "recommendation": "Reject",
+        "hardStops": [
+          "exposure of KES 130,000 is above the KES 120,000 limit"
+        ],
+        "exposureAfter": 13000000,
+        "income": 15000000,
+        "result": "Pass"
+      },
+      "offer": null,
+      "agreement": null,
+      "deviceId": null,
+      "leaseId": null,
+      "createdBy": "Sales Agent",
+      "createdAt": "2026-10-14",
+      "history": [
+        {
+          "date": "2026-10-14",
+          "ts": 1797323417869,
+          "by": "Sales Agent",
+          "from": "-",
+          "to": "Draft",
+          "note": "Application started"
+        },
+        {
+          "date": "2026-10-14",
+          "ts": 1797323596339,
+          "by": "Sales Agent",
+          "from": "Draft",
+          "to": "Submitted",
+          "note": "Mandatory fields validated. Entered the approval queue"
+        },
+        {
+          "date": "2026-10-14",
+          "ts": 1797323616590,
+          "by": "Credit/Risk Officer",
+          "from": "Submitted",
+          "to": "Under Review",
+          "note": "Checks started"
+        },
+        {
+          "date": "2026-10-14",
+          "ts": 1797324572802,
+          "by": "Sales Agent",
+          "from": "Under Review",
+          "to": "Cancelled",
+          "note": "risk client"
+        }
+      ],
+      "decision": null,
+      "expiresAt": null,
+      "review": {
+        "documents": true,
+        "terms": true,
+        "note": "",
+        "by": "Credit/Risk Officer",
+        "at": "2026-10-14"
+      },
+      "escalation": null,
+      "submittedAt": "2026-10-14",
+      "queue": {
+        "assignedTo": "Credit/Risk Officer",
+        "due": "2026-10-16",
+        "pickedUpAt": "2026-10-14"
+      }
+    },
+    {
+      "id": "APP-0002",
+      "ref": "APP-0002",
+      "customerId": "CUS-0001",
+      "pricingId": "PRC-0001",
+      "status": "Activated",
+      "docs": {
+        "nationalId": {
+          "name": "logo-2.png",
+          "sizeKB": 112,
+          "at": "2026-10-14"
+        },
+        "proofIncome": {
+          "name": "logo-2.png",
+          "sizeKB": 112,
+          "at": "2026-10-14"
+        }
+      },
+      "assessment": {
+        "inputs": {
+          "income": 7000000,
+          "source": "Business",
+          "obligations": 0,
+          "cashflow": 7000000,
+          "fraudSuspected": false,
+          "notes": ""
+        },
+        "by": "Credit/Risk Officer",
+        "at": "2026-10-14",
+        "basis": 7000000,
+        "inst": 983337,
+        "ratio": 14,
+        "dsr": 14,
+        "disposable": 7000000,
+        "hist": {
+          "leases": 0,
+          "closed": 0,
+          "installments": 0,
+          "onTime": 0,
+          "late": 0,
+          "maxDaysLate": 0,
+          "currentOverdue": 0,
+          "activeLeases": 0,
+          "exposure": 0,
+          "disputes": 0
+        },
+        "flags": [],
+        "elig": [
+          {
+            "rule": "Customer is at least 18 years old",
+            "ok": true
+          },
+          {
+            "rule": "Income basis is at least KES 10,000 a month",
+            "ok": true
+          },
+          {
+            "rule": "Leases above KES 40,000 need income of KES 35,000 or more",
+            "ok": true
+          },
+          {
+            "rule": "No installment overdue beyond grace on an existing lease",
+            "ok": true
+          },
+          {
+            "rule": "No more than 2 active leases",
+            "ok": true
+          }
+        ],
+        "comps": [
+          {
+            "name": "Identity verification",
+            "pts": 15,
+            "max": 15,
+            "basis": "KYC is verified"
+          },
+          {
+            "name": "Affordability",
+            "pts": 25,
+            "max": 25,
+            "basis": "Installment is 14% of income (limit 40%)"
+          },
+          {
+            "name": "Repayment capacity",
+            "pts": 15,
+            "max": 15,
+            "basis": "Obligations plus installment are 14% of income (limit 60%)"
+          },
+          {
+            "name": "Payment history with us",
+            "pts": 12,
+            "max": 20,
+            "basis": "No history. Scored neutral"
+          },
+          {
+            "name": "Fraud and duplicates",
+            "pts": 15,
+            "max": 15,
+            "basis": "No indicators found"
+          },
+          {
+            "name": "Risk limits",
+            "pts": 10,
+            "max": 10,
+            "basis": "Exposure after approval KES 130,000 (limit KES 180,000)"
+          }
+        ],
+        "score": 92,
+        "band": "Low risk",
+        "recommendation": "Approve",
+        "hardStops": [],
+        "exposureAfter": 13000000,
+        "income": 7000000,
+        "result": "Pass"
+      },
+      "offer": {
+        "pricingId": "PRC-0001",
+        "pricingVersion": 1,
+        "productId": "SAL- D23-123",
+        "months": 12,
+        "total": 13000000,
+        "deposit": 1200000,
+        "balance": 11800000,
+        "installments": [
+          983333,
+          983333,
+          983333,
+          983333,
+          983333,
+          983333,
+          983333,
+          983333,
+          983333,
+          983333,
+          983333,
+          983337
+        ],
+        "count": 12,
+        "frequency": "Monthly",
+        "graceDays": 3,
+        "reminderOffsets": [
+          -3,
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      "agreement": {
+        "id": "AGR-0002",
+        "version": 2,
+        "offerVersion": 1,
+        "generatedAt": "2026-10-14",
+        "accepted": true,
+        "customer": {
+          "name": "Davis Kirui",
+          "signedAs": "Davis Kirui",
+          "at": "2026-10-14",
+          "ts": "2026-12-15T08:53:02.658Z",
+          "by": "Sales Agent"
+        },
+        "company": {
+          "by": "Senior Approver",
+          "at": "2026-10-14",
+          "ts": "2026-12-15T08:52:11.007Z"
+        },
+        "doc": {
+          "company": "Spectrum Credit Limited",
+          "priceVersion": 1,
+          "sections": [
+            {
+              "id": "parties",
+              "title": "Parties",
+              "rows": [
+                [
+                  "Lessor",
+                  "Spectrum Credit Limited"
+                ],
+                [
+                  "Customer",
+                  "Davis Kirui"
+                ],
+                [
+                  "National ID",
+                  "31720256"
+                ],
+                [
+                  "Mobile number",
+                  "254711150571"
+                ],
+                [
+                  "Customer number",
+                  "CUS-0001"
+                ],
+                [
+                  "Application",
+                  "APP-0002"
+                ]
+              ]
+            },
+            {
+              "id": "device",
+              "title": "Device",
+              "rows": [
+                [
+                  "Description",
+                  "Samsung Galaxy 265, New"
+                ],
+                [
+                  "IMEI",
+                  "Recorded when a phone is reserved, and confirmed at handover"
+                ],
+                [
+                  "Accessories",
+                  "Recorded at handover"
+                ]
+              ]
+            },
+            {
+              "id": "term",
+              "title": "Duration and commencement",
+              "rows": [
+                [
+                  "Lease duration",
+                  "12 months"
+                ],
+                [
+                  "Commencement",
+                  "The day the phone is handed over"
+                ],
+                [
+                  "First installment",
+                  "One month after commencement"
+                ],
+                [
+                  "Billing",
+                  "Monthly"
+                ]
+              ]
+            },
+            {
+              "id": "schedule",
+              "title": "Deposit and installment schedule",
+              "table": [
+                [
+                  "Deposit",
+                  "Before handover",
+                  1200000
+                ],
+                [
+                  "Installment 1",
+                  "1 month after commencement",
+                  983333
+                ],
+                [
+                  "Installment 2",
+                  "2 months after commencement",
+                  983333
+                ],
+                [
+                  "Installment 3",
+                  "3 months after commencement",
+                  983333
+                ],
+                [
+                  "Installment 4",
+                  "4 months after commencement",
+                  983333
+                ],
+                [
+                  "Installment 5",
+                  "5 months after commencement",
+                  983333
+                ],
+                [
+                  "Installment 6",
+                  "6 months after commencement",
+                  983333
+                ],
+                [
+                  "Installment 7",
+                  "7 months after commencement",
+                  983333
+                ],
+                [
+                  "Installment 8",
+                  "8 months after commencement",
+                  983333
+                ],
+                [
+                  "Installment 9",
+                  "9 months after commencement",
+                  983333
+                ],
+                [
+                  "Installment 10",
+                  "10 months after commencement",
+                  983333
+                ],
+                [
+                  "Installment 11",
+                  "11 months after commencement",
+                  983333
+                ],
+                [
+                  "Installment 12",
+                  "12 months after commencement",
+                  983337
+                ]
+              ]
+            },
+            {
+              "id": "charges",
+              "title": "Total payable and itemised charges",
+              "table": [
+                [
+                  "Deposit",
+                  "",
+                  1200000
+                ],
+                [
+                  "Installments (12)",
+                  "",
+                  11800000
+                ],
+                [
+                  "Delivery, administration, insurance or any other charge",
+                  "None",
+                  0
+                ],
+                [
+                  "Total payable",
+                  "",
+                  13000000
+                ]
+              ]
+            },
+            {
+              "id": "payment",
+              "title": "Payment methods and instructions",
+              "text": "The deposit and each installment are paid by M-PESA. Pay when prompted by an STK Push sent to 254711150571, or pay to Paybill 400200 using your lease number as the account number. The amount on every prompt comes from this agreement. A payment counts only after M-PESA confirms it."
+            },
+            {
+              "id": "late",
+              "title": "Late-payment terms",
+              "text": "Each installment has a grace period of 3 calendar days after its due date. If it is still unpaid after the grace period it is marked overdue and our collections team will contact you. No late fee or penalty is charged under this agreement. The unpaid amount stays payable."
+            },
+            {
+              "id": "warranty",
+              "title": "Warranty, loss and damage",
+              "text": "The phone carries the manufacturer's warranty for its model. Until ownership transfers, the phone remains the property of Spectrum Credit Limited. You must keep it in good condition and report loss, theft or damage within 48 hours. Loss or damage does not cancel your remaining installments unless we agree in writing."
+            },
+            {
+              "id": "dispute",
+              "title": "Disputes",
+              "text": "If you believe a payment or charge is wrong, tell us in writing or by phone. We will record the dispute, review the payment history and reply within 14 days. Payment records are never deleted while a dispute is investigated. Unresolved disputes may be taken to the courts of Kenya."
+            },
+            {
+              "id": "completion",
+              "title": "Completion and ownership transfer",
+              "text": "Ownership of the phone transfers to you once the deposit and every installment are paid and confirmed, and no payment or dispute is unresolved. We will issue a completion certificate that records the transfer date."
+            },
+            {
+              "id": "cancellation",
+              "title": "Cancellation",
+              "text": "You may cancel before the phone is handed over. Any deposit you have paid will be refunded in full after verification, because this agreement states no cancellation charge. After handover the lease ends only by early settlement or termination."
+            },
+            {
+              "id": "early",
+              "title": "Early settlement",
+              "text": "You may settle early at any time. The settlement amount is the unpaid balance of the installments, less any credit we hold for you. No penalty is added and no rebate is promised, because neither is in this agreement. A settlement quote is available on request."
+            },
+            {
+              "id": "termination",
+              "title": "Termination",
+              "text": "We may end the lease if an installment stays unpaid after the grace period and after written notice that gives you a reasonable time to pay. On termination the phone must be returned in reasonable condition, and amounts already paid are accounted for under applicable law."
+            }
+          ]
+        },
+        "acceptedAt": "2026-10-14",
+        "handoverRecord": {
+          "by": "Inventory Officer",
+          "date": "2026-10-14",
+          "imei": "353433786001921",
+          "accessories": "Charger, USB cable",
+          "condition": "New, sealed box"
+        }
+      },
+      "deviceId": "DEV-0001",
+      "leaseId": "LSE-0001",
+      "createdBy": "Sales Agent",
+      "agent": "Dan Kirui",
+      "createdAt": "2026-10-14",
+      "history": [
+        {
+          "date": "2026-10-14",
+          "ts": 1797324585085,
+          "by": "Sales Agent",
+          "from": "-",
+          "to": "Draft",
+          "note": "Application started"
+        },
+        {
+          "date": "2026-10-14",
+          "ts": 1797324619069,
+          "by": "Sales Agent",
+          "from": "Draft",
+          "to": "Submitted",
+          "note": "Mandatory fields validated. Entered the approval queue"
+        },
+        {
+          "date": "2026-10-14",
+          "ts": 1797324646436,
+          "by": "Credit/Risk Officer",
+          "from": "Submitted",
+          "to": "Under Review",
+          "note": "Checks started"
+        },
+        {
+          "date": "2026-10-14",
+          "ts": 1797324714523,
+          "by": "Senior Approver",
+          "from": "Under Review",
+          "to": "Approved",
+          "note": "good"
+        },
+        {
+          "date": "2026-10-14",
+          "ts": 1797324714524,
+          "by": "Senior Approver",
+          "from": "Approved",
+          "to": "Agreement Pending",
+          "note": "Agreement AGR-0001 version 1 generated from price version 1. Phone can now be reserved. Handover still needs signatures and the deposit."
+        },
+        {
+          "date": "2026-10-14",
+          "ts": 1797324782658,
+          "by": "Sales Agent",
+          "from": "Agreement Pending",
+          "to": "Deposit Pending",
+          "note": "Agreement signed by both parties. Deposit due before 2026-10-21"
+        },
+        {
+          "date": "2026-10-14",
+          "ts": 1797324826169,
+          "by": "M-PESA (simulated)",
+          "from": "Deposit Pending",
+          "to": "Deposit Received",
+          "note": "Deposit received in full. Awaiting device reservation"
+        },
+        {
+          "date": "2026-10-14",
+          "ts": 1797324873511,
+          "by": "Inventory Officer",
+          "from": "Deposit Received",
+          "to": "Ready for Handover",
+          "note": "Deposit verified and device reserved"
+        },
+        {
+          "date": "2026-10-14",
+          "ts": 1797325102094,
+          "by": "Inventory Officer",
+          "from": "Ready for Handover",
+          "to": "Activated",
+          "note": "Phone issued (IMEI 353433786001921). First installment due 2026-11-14"
+        }
+      ],
+      "decision": {
+        "by": "Senior Approver",
+        "at": "2026-10-14",
+        "result": "Approved",
+        "reason": "good"
+      },
+      "expiresAt": "2026-10-21",
+      "review": {
+        "documents": true,
+        "terms": true,
+        "note": "",
+        "by": "Credit/Risk Officer",
+        "at": "2026-10-14"
+      },
+      "escalation": null,
+      "submittedAt": "2026-10-14",
+      "queue": {
+        "assignedTo": "Credit/Risk Officer",
+        "due": "2026-10-16",
+        "pickedUpAt": "2026-10-14"
+      },
+      "decisions": [
+        {
+          "id": "DEC-0001",
+          "ts": "2026-12-15T08:51:54.523Z",
+          "date": "2026-10-14",
+          "by": "Senior Approver",
+          "outcome": "Approved",
+          "code": "",
+          "label": "",
+          "reason": "good",
+          "score": 92,
+          "recommendation": "Approve",
+          "deviated": false
+        }
+      ],
+      "agreementVersion": 2,
+      "agreements": [
+        {
+          "id": "AGR-0001",
+          "version": 1,
+          "offerVersion": 1,
+          "generatedAt": "2026-10-14",
+          "status": "Superseded",
+          "supersededAt": "2026-10-14",
+          "reason": "Regenerated by staff"
+        }
+      ]
+    }
+  ],
+  "devices": [
+    {
+      "id": "DEV-0001",
+      "imei": "353433786001921",
+      "productId": "SAL- D23-123",
+      "condition": "New",
+      "status": "Issued",
+      "applicationId": "APP-0002",
+      "history": [
+        {
+          "date": "2026-10-14",
+          "ts": "2026-12-15T08:25:51.424Z",
+          "by": "Inventory Officer",
+          "event": "Registered into stock"
+        },
+        {
+          "date": "2026-10-14",
+          "ts": "2026-12-15T08:54:33.511Z",
+          "by": "Inventory Officer",
+          "event": "Reserved for APP-0002"
+        },
+        {
+          "date": "2026-10-14",
+          "ts": "2026-12-15T08:58:22.094Z",
+          "by": "Inventory Officer",
+          "event": "Issued to Davis Kirui on lease LSE-0001"
+        }
+      ]
+    },
+    {
+      "id": "DEV-0002",
+      "imei": "353044026579053",
+      "productId": "SAL- D23-123",
+      "condition": "New",
+      "status": "In Stock",
+      "applicationId": null,
+      "history": [
+        {
+          "date": "2026-10-14",
+          "ts": "2026-12-15T08:25:56.441Z",
+          "by": "Inventory Officer",
+          "event": "Registered into stock"
+        }
+      ]
+    },
+    {
+      "id": "DEV-0003",
+      "imei": "353706711542394",
+      "productId": "SAL- D23-123",
+      "condition": "New",
+      "status": "In Stock",
+      "applicationId": null,
+      "history": [
+        {
+          "date": "2026-10-14",
+          "ts": "2026-12-15T08:26:01.074Z",
+          "by": "Inventory Officer",
+          "event": "Registered into stock"
+        }
+      ]
+    },
+    {
+      "id": "DEV-0004",
+      "imei": "354823373483145",
+      "productId": "SAL- D23-123",
+      "condition": "New",
+      "status": "In Stock",
+      "applicationId": null,
+      "history": [
+        {
+          "date": "2026-10-14",
+          "ts": "2026-12-15T08:26:03.642Z",
+          "by": "Inventory Officer",
+          "event": "Registered into stock"
+        }
+      ]
+    }
+  ],
+  "leases": [
+    {
+      "id": "LSE-0001",
+      "appId": "APP-0002",
+      "customerId": "CUS-0001",
+      "terms": {
+        "pricingId": "PRC-0001",
+        "pricingVersion": 1,
+        "productId": "SAL- D23-123",
+        "months": 12,
+        "total": 13000000,
+        "deposit": 1200000,
+        "balance": 11800000,
+        "installments": [
+          983333,
+          983333,
+          983333,
+          983333,
+          983333,
+          983333,
+          983333,
+          983333,
+          983333,
+          983333,
+          983333,
+          983337
+        ],
+        "count": 12,
+        "frequency": "Monthly",
+        "graceDays": 3,
+        "reminderOffsets": [
+          -3,
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      "agreementId": "AGR-0002",
+      "agreementVersion": 2,
+      "signedOn": "2026-10-14",
+      "activationDate": "2026-10-14",
+      "installments": [
+        {
+          "id": "LSE-0001-I1",
+          "no": 1,
+          "due": "2026-11-14",
+          "amount": 983333
+        },
+        {
+          "id": "LSE-0001-I2",
+          "no": 2,
+          "due": "2026-12-14",
+          "amount": 983333
+        },
+        {
+          "id": "LSE-0001-I3",
+          "no": 3,
+          "due": "2027-01-14",
+          "amount": 983333
+        },
+        {
+          "id": "LSE-0001-I4",
+          "no": 4,
+          "due": "2027-02-14",
+          "amount": 983333
+        },
+        {
+          "id": "LSE-0001-I5",
+          "no": 5,
+          "due": "2027-03-14",
+          "amount": 983333
+        },
+        {
+          "id": "LSE-0001-I6",
+          "no": 6,
+          "due": "2027-04-14",
+          "amount": 983333
+        },
+        {
+          "id": "LSE-0001-I7",
+          "no": 7,
+          "due": "2027-05-14",
+          "amount": 983333
+        },
+        {
+          "id": "LSE-0001-I8",
+          "no": 8,
+          "due": "2027-06-14",
+          "amount": 983333
+        },
+        {
+          "id": "LSE-0001-I9",
+          "no": 9,
+          "due": "2027-07-14",
+          "amount": 983333
+        },
+        {
+          "id": "LSE-0001-I10",
+          "no": 10,
+          "due": "2027-08-14",
+          "amount": 983333
+        },
+        {
+          "id": "LSE-0001-I11",
+          "no": 11,
+          "due": "2027-09-14",
+          "amount": 983333
+        },
+        {
+          "id": "LSE-0001-I12",
+          "no": 12,
+          "due": "2027-10-14",
+          "amount": 983337
+        }
+      ],
+      "deviceId": "DEV-0001",
+      "ownership": null,
+      "closed": false,
+      "terminated": false,
+      "ownershipPending": false,
+      "handover": {
+        "by": "Inventory Officer",
+        "date": "2026-10-14",
+        "imei": "353433786001921",
+        "accessories": "Charger, USB cable",
+        "condition": "New, sealed box"
+      }
+    }
+  ],
+  "payments": [
+    {
+      "id": "PAY-0001",
+      "leaseId": "LSE-0001",
+      "customerId": "CUS-0001",
+      "channel": "STK Push",
+      "purpose": "deposit",
+      "installmentId": null,
+      "amount": 1200000,
+      "currency": "KES",
+      "phone": "254711150571",
+      "idemKey": "LSE-0001:deposit:-:1200000:0",
+      "status": "Success",
+      "requestedAt": "2026-10-14",
+      "requestedBy": "Sales Agent",
+      "recon": "Matched",
+      "checkoutRequestId": "ws_CO_20261014000001",
+      "merchantRequestId": "MR-1",
+      "providerTxId": "TJXX1WR8V",
+      "providerResponse": {
+        "ResponseCode": "0",
+        "CustomerMessage": "Success. Request accepted for processing"
+      },
+      "confirmedAt": "2026-10-14",
+      "ledgerId": "LED-0001"
+    }
+  ],
+  "events": [
+    {
+      "id": "EVT-0001",
+      "date": "2026-10-14",
+      "ts": 1797324826168,
+      "kind": "STK",
+      "payload": {
+        "authentic": true,
+        "CheckoutRequestID": "ws_CO_20261014000001",
+        "ResultCode": 0,
+        "ResultDesc": "The service request is processed successfully.",
+        "Amount": 1200000,
+        "MpesaReceiptNumber": "TJXX1WR8V",
+        "PhoneNumber": "254711150571",
+        "Currency": "KES"
+      },
+      "status": "Processed",
+      "note": "Posted once to the ledger.",
+      "paymentId": "PAY-0001"
+    }
+  ],
+  "ledger": [
+    {
+      "id": "LED-0001",
+      "date": "2026-10-14",
+      "ts": 1797324826169,
+      "leaseId": "LSE-0001",
+      "by": "M-PESA (simulated)",
+      "cash": 1200000,
+      "credit": 0,
+      "allocations": [
+        {
+          "target": "deposit",
+          "amount": 1200000
+        }
+      ],
+      "type": "PAYMENT",
+      "paymentId": "PAY-0001",
+      "receipt": "TJXX1WR8V"
+    }
+  ],
+  "tasks": [],
+  "notifs": [],
+  "adjustments": [],
+  "disputes": [],
+  "audit": [
+    {
+      "id": "AUD-0001",
+      "ts": "2026-12-15T08:23:48.227Z",
+      "date": "2026-10-14",
+      "actor": "Super Admin",
+      "action": "STAFF REQUEST",
+      "entity": "SCR-0001",
+      "detail": "Add Dan Kirui as Sales Agent · Sales Agent submitted for maker-checker approval",
+      "kind": "WARN"
+    },
+    {
+      "id": "AUD-0002",
+      "ts": "2026-12-15T08:24:38.289Z",
+      "date": "2026-10-14",
+      "actor": "Super Admin",
+      "action": "PRODUCT",
+      "entity": "SAL- D23-123",
+      "detail": "Product added: Samsung Galaxy",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0003",
+      "ts": "2026-12-15T08:25:11.591Z",
+      "date": "2026-10-14",
+      "actor": "Super Admin",
+      "action": "PRICING",
+      "entity": "PRC-0001",
+      "detail": "Draft v1 created: 12 months, KES 130,000",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0004",
+      "ts": "2026-12-15T08:25:14.125Z",
+      "date": "2026-10-14",
+      "actor": "Super Admin",
+      "action": "PRICING",
+      "entity": "PRC-0001",
+      "detail": "Activated v1 (KES 130,000). Earlier versions stay attached to signed agreements.",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0005",
+      "ts": "2026-12-15T08:25:51.424Z",
+      "date": "2026-10-14",
+      "actor": "Inventory Officer",
+      "action": "DEVICE",
+      "entity": "DEV-0001",
+      "detail": "Registered IMEI 353433786001921",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0006",
+      "ts": "2026-12-15T08:25:56.441Z",
+      "date": "2026-10-14",
+      "actor": "Inventory Officer",
+      "action": "DEVICE",
+      "entity": "DEV-0002",
+      "detail": "Registered IMEI 353044026579053",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0007",
+      "ts": "2026-12-15T08:26:01.074Z",
+      "date": "2026-10-14",
+      "actor": "Inventory Officer",
+      "action": "DEVICE",
+      "entity": "DEV-0003",
+      "detail": "Registered IMEI 353706711542394",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0008",
+      "ts": "2026-12-15T08:26:03.642Z",
+      "date": "2026-10-14",
+      "actor": "Inventory Officer",
+      "action": "DEVICE",
+      "entity": "DEV-0004",
+      "detail": "Registered IMEI 354823373483145",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0009",
+      "ts": "2026-12-15T08:30:13.396Z",
+      "date": "2026-10-14",
+      "actor": "Sales Agent",
+      "action": "CUSTOMER",
+      "entity": "CUS-0001",
+      "detail": "Registered Davis Kirui",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0010",
+      "ts": "2026-12-15T08:30:13.396Z",
+      "date": "2026-10-14",
+      "actor": "KYC Service",
+      "action": "KYC",
+      "entity": "CUS-0001",
+      "detail": "Automated identity check passed",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0011",
+      "ts": "2026-12-15T08:30:17.869Z",
+      "date": "2026-10-14",
+      "actor": "Sales Agent",
+      "action": "STATUS",
+      "entity": "APP-0001",
+      "detail": "Draft to Draft: Application started",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0012",
+      "ts": "2026-12-15T08:31:10.605Z",
+      "date": "2026-10-14",
+      "actor": "Senior Approver",
+      "action": "STAFF",
+      "entity": "staff directory",
+      "detail": "Approved staff addition: Dan Kirui",
+      "kind": "WARN"
+    },
+    {
+      "id": "AUD-0013",
+      "ts": "2026-12-15T08:31:10.605Z",
+      "date": "2026-10-14",
+      "actor": "Senior Approver",
+      "action": "STAFF CHECK",
+      "entity": "SCR-0001",
+      "detail": "Approved by Senior Approver",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0014",
+      "ts": "2026-12-15T08:33:03.973Z",
+      "date": "2026-10-14",
+      "actor": "Sales Agent",
+      "action": "DOC",
+      "entity": "APP-0001",
+      "detail": "National ID or passport uploaded (logo-2.png)",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0015",
+      "ts": "2026-12-15T08:33:11.905Z",
+      "date": "2026-10-14",
+      "actor": "Sales Agent",
+      "action": "DOC",
+      "entity": "APP-0001",
+      "detail": "Proof of income (M-PESA statement or payslip) uploaded (Spectrum_Simu-2.pdf)",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0016",
+      "ts": "2026-12-15T08:33:16.339Z",
+      "date": "2026-10-14",
+      "actor": "Sales Agent",
+      "action": "STATUS",
+      "entity": "APP-0001",
+      "detail": "Draft to Submitted: Mandatory fields validated. Entered the approval queue",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0017",
+      "ts": "2026-12-15T08:33:36.590Z",
+      "date": "2026-10-14",
+      "actor": "Credit/Risk Officer",
+      "action": "STATUS",
+      "entity": "APP-0001",
+      "detail": "Submitted to Under Review: Checks started",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0018",
+      "ts": "2026-12-15T08:33:46.072Z",
+      "date": "2026-10-14",
+      "actor": "Credit/Risk Officer",
+      "action": "KYC",
+      "entity": "CUS-0001",
+      "detail": "Verified: Good",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0019",
+      "ts": "2026-12-15T08:33:47.656Z",
+      "date": "2026-10-14",
+      "actor": "KYC Service",
+      "action": "KYC",
+      "entity": "CUS-0001",
+      "detail": "Verified: Automated check: ID format, phone and age matched by the verification service",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0020",
+      "ts": "2026-12-15T08:33:55.123Z",
+      "date": "2026-10-14",
+      "actor": "KYC Service",
+      "action": "KYC",
+      "entity": "CUS-0001",
+      "detail": "Verified: Automated check: ID format, phone and age matched by the verification service",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0021",
+      "ts": "2026-12-15T08:34:44.957Z",
+      "date": "2026-10-14",
+      "actor": "KYC Service",
+      "action": "KYC",
+      "entity": "CUS-0001",
+      "detail": "Verified: Automated check: ID format, phone and age matched by the verification service",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0022",
+      "ts": "2026-12-15T08:35:07.476Z",
+      "date": "2026-10-14",
+      "actor": "Credit/Risk Officer",
+      "action": "ASSESS",
+      "entity": "APP-0001",
+      "detail": "Score 82 (Low risk), advisory: Reject",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0023",
+      "ts": "2026-12-15T08:35:19.257Z",
+      "date": "2026-10-14",
+      "actor": "Credit/Risk Officer",
+      "action": "REVIEW",
+      "entity": "APP-0001",
+      "detail": "Documents verified; lease terms verified",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0024",
+      "ts": "2026-12-15T08:36:12.625Z",
+      "date": "2026-10-14",
+      "actor": "Credit/Risk Officer",
+      "action": "ASSESS",
+      "entity": "APP-0001",
+      "detail": "Score 82 (Low risk), advisory: Reject",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0025",
+      "ts": "2026-12-15T08:42:00.751Z",
+      "date": "2026-10-14",
+      "actor": "Super Admin",
+      "action": "SETTINGS",
+      "entity": "policy",
+      "detail": "{\"durations\":[3,6,9,12],\"graceDays\":3,\"reservationDays\":7,\"approverLimit\":6000000,\"seniorLimit\":250000000,\"exposureLimit\":18000000,\"affordability\":40,\"maxDsr\":60,\"minIncome\":1000000,\"company\":\"Spectrum Credit Limited\",\"paybill\":\"400200\",\"autoOwnership\":true}",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0026",
+      "ts": "2026-12-15T08:49:32.802Z",
+      "date": "2026-10-14",
+      "actor": "Sales Agent",
+      "action": "STATUS",
+      "entity": "APP-0001",
+      "detail": "Under Review to Cancelled: risk client",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0027",
+      "ts": "2026-12-15T08:49:45.085Z",
+      "date": "2026-10-14",
+      "actor": "Sales Agent",
+      "action": "STATUS",
+      "entity": "APP-0002",
+      "detail": "Draft to Draft: Application started",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0028",
+      "ts": "2026-12-15T08:50:09.913Z",
+      "date": "2026-10-14",
+      "actor": "Sales Agent",
+      "action": "DOC",
+      "entity": "APP-0002",
+      "detail": "National ID or passport uploaded (logo-2.png)",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0029",
+      "ts": "2026-12-15T08:50:14.294Z",
+      "date": "2026-10-14",
+      "actor": "Sales Agent",
+      "action": "DOC",
+      "entity": "APP-0002",
+      "detail": "Proof of income (M-PESA statement or payslip) uploaded (logo-2.png)",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0030",
+      "ts": "2026-12-15T08:50:19.069Z",
+      "date": "2026-10-14",
+      "actor": "Sales Agent",
+      "action": "STATUS",
+      "entity": "APP-0002",
+      "detail": "Draft to Submitted: Mandatory fields validated. Entered the approval queue",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0031",
+      "ts": "2026-12-15T08:50:46.436Z",
+      "date": "2026-10-14",
+      "actor": "Credit/Risk Officer",
+      "action": "STATUS",
+      "entity": "APP-0002",
+      "detail": "Submitted to Under Review: Checks started",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0032",
+      "ts": "2026-12-15T08:50:55.304Z",
+      "date": "2026-10-14",
+      "actor": "Credit/Risk Officer",
+      "action": "KYC",
+      "entity": "CUS-0001",
+      "detail": "Verified: done",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0033",
+      "ts": "2026-12-15T08:50:57.188Z",
+      "date": "2026-10-14",
+      "actor": "KYC Service",
+      "action": "KYC",
+      "entity": "CUS-0001",
+      "detail": "Verified: Automated check: ID format, phone and age matched by the verification service",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0034",
+      "ts": "2026-12-15T08:51:05.254Z",
+      "date": "2026-10-14",
+      "actor": "KYC Service",
+      "action": "KYC",
+      "entity": "CUS-0001",
+      "detail": "Verified: Automated check: ID format, phone and age matched by the verification service",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0035",
+      "ts": "2026-12-15T08:51:25.406Z",
+      "date": "2026-10-14",
+      "actor": "Credit/Risk Officer",
+      "action": "ASSESS",
+      "entity": "APP-0002",
+      "detail": "Score 92 (Low risk), advisory: Approve",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0036",
+      "ts": "2026-12-15T08:51:35.622Z",
+      "date": "2026-10-14",
+      "actor": "Credit/Risk Officer",
+      "action": "REVIEW",
+      "entity": "APP-0002",
+      "detail": "Documents verified; lease terms verified",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0037",
+      "ts": "2026-12-15T08:51:54.523Z",
+      "date": "2026-10-14",
+      "actor": "Senior Approver",
+      "action": "STATUS",
+      "entity": "APP-0002",
+      "detail": "Under Review to Approved: good",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0038",
+      "ts": "2026-12-15T08:51:54.524Z",
+      "date": "2026-10-14",
+      "actor": "Senior Approver",
+      "action": "STATUS",
+      "entity": "APP-0002",
+      "detail": "Approved to Agreement Pending: Agreement AGR-0001 version 1 generated from price version 1. Phone can now be reserved. Handover still needs signatures and the deposit.",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0039",
+      "ts": "2026-12-15T08:52:08.591Z",
+      "date": "2026-10-14",
+      "actor": "Senior Approver",
+      "action": "AGREEMENT",
+      "entity": "APP-0002",
+      "detail": "Version 2 generated",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0040",
+      "ts": "2026-12-15T08:52:11.007Z",
+      "date": "2026-10-14",
+      "actor": "Senior Approver",
+      "action": "AGREEMENT",
+      "entity": "APP-0002",
+      "detail": "Version 2 authorized for Spectrum Credit Limited",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0041",
+      "ts": "2026-12-15T08:53:02.658Z",
+      "date": "2026-10-14",
+      "actor": "Sales Agent",
+      "action": "AGREEMENT",
+      "entity": "APP-0002",
+      "detail": "Version 2 signed by the customer",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0042",
+      "ts": "2026-12-15T08:53:02.658Z",
+      "date": "2026-10-14",
+      "actor": "Sales Agent",
+      "action": "STATUS",
+      "entity": "APP-0002",
+      "detail": "Agreement Pending to Deposit Pending: Agreement signed by both parties. Deposit due before 2026-10-21",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0043",
+      "ts": "2026-12-15T08:53:11.092Z",
+      "date": "2026-10-14",
+      "actor": "Sales Agent",
+      "action": "PAYMENT",
+      "entity": "PAY-0001",
+      "detail": "STK Push deposit for KES 12,000 sent to 254711150571. Request accepted; this is not proof of payment.",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0044",
+      "ts": "2026-12-15T08:53:46.169Z",
+      "date": "2026-10-14",
+      "actor": "M-PESA (simulated)",
+      "action": "STATUS",
+      "entity": "APP-0002",
+      "detail": "Deposit Pending to Deposit Received: Deposit received in full. Awaiting device reservation",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0045",
+      "ts": "2026-12-15T08:54:33.511Z",
+      "date": "2026-10-14",
+      "actor": "Inventory Officer",
+      "action": "DEVICE",
+      "entity": "DEV-0001",
+      "detail": "Reserved for APP-0002",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0046",
+      "ts": "2026-12-15T08:54:33.511Z",
+      "date": "2026-10-14",
+      "actor": "Inventory Officer",
+      "action": "STATUS",
+      "entity": "APP-0002",
+      "detail": "Deposit Received to Ready for Handover: Deposit verified and device reserved",
+      "kind": "INFO"
+    },
+    {
+      "id": "AUD-0047",
+      "ts": "2026-12-15T08:58:22.094Z",
+      "date": "2026-10-14",
+      "actor": "Inventory Officer",
+      "action": "STATUS",
+      "entity": "APP-0002",
+      "detail": "Ready for Handover to Activated: Phone issued (IMEI 353433786001921). First installment due 2026-11-14",
+      "kind": "INFO"
+    }
+  ],
+  "receipts": {
+    "TJXX1WR8V": "PAY-0001"
+  },
+  "sim": {
+    "providerDown": false,
+    "failNextPost": false,
+    "voiceDown": false,
+    "smsDown": false
+  },
+  "staff": [
+    {
+      "id": "STF-0001",
+      "name": "System Administrator",
+      "role": "Super Admin",
+      "email": "",
+      "status": "Active"
+    },
+    {
+      "id": "STF-0002",
+      "name": "Dan Kirui",
+      "role": "Sales Agent",
+      "email": "dan@spectrum.co.ke",
+      "phone": "+254711150000",
+      "gender": "Male",
+      "position": "Sales Agent",
+      "branch": "Unassigned",
+      "department": "Origination",
+      "status": "Active"
+    }
+  ],
+  "staffAssignments": [
+    {
+      "id": "ASN-0001",
+      "staffId": "STF-0001",
+      "position": "Super Admin",
+      "organization": "BR-001",
+      "department": "Administration",
+      "roleType": "Primary",
+      "status": "Active"
+    },
+    {
+      "id": "ASN-0002",
+      "staffId": "STF-0002",
+      "position": "Sales Agent",
+      "organization": "Unassigned",
+      "department": "Origination",
+      "roleType": "Primary",
+      "status": "Active"
+    }
+  ],
+  "staffChangeRequests": [
+    {
+      "id": "SCR-0001",
+      "kind": "staff.add",
+      "summary": "Add Dan Kirui as Sales Agent · Sales Agent",
+      "payload": {
+        "id": "STF-0002",
+        "name": "Dan Kirui",
+        "role": "Sales Agent",
+        "email": "dan@spectrum.co.ke",
+        "phone": "+254711150000",
+        "gender": "Male",
+        "position": "Sales Agent",
+        "branch": "Unassigned",
+        "department": "Origination",
+        "status": "Active"
+      },
+      "targetId": null,
+      "submittedBy": "Super Admin",
+      "submittedAt": "2026-10-14",
+      "status": "Approved",
+      "decidedBy": "Senior Approver",
+      "decidedAt": "2026-10-14",
+      "note": ""
+    }
+  ],
+  "staffPositions": [
+    {
+      "id": "POS-0003",
+      "name": "Credit Analyst",
+      "department": "Credit",
+      "description": "",
+      "createdBy": "System",
+      "createdAt": "2026-10-14"
+    },
+    {
+      "id": "POS-0004",
+      "name": "Credit Officer",
+      "department": "Credit",
+      "description": "",
+      "createdBy": "System",
+      "createdAt": "2026-10-14"
+    },
+    {
+      "id": "POS-0005",
+      "name": "Finance Officer",
+      "department": "Finance",
+      "description": "",
+      "createdBy": "System",
+      "createdAt": "2026-10-14"
+    },
+    {
+      "id": "POS-0006",
+      "name": "Collections Officer",
+      "department": "Collections",
+      "description": "",
+      "createdBy": "System",
+      "createdAt": "2026-10-14"
+    },
+    {
+      "id": "POS-0007",
+      "name": "Operations Officer",
+      "department": "Operations",
+      "description": "",
+      "createdBy": "System",
+      "createdAt": "2026-10-14"
+    },
+    {
+      "id": "POS-0008",
+      "name": "Administrator",
+      "department": "Administration",
+      "description": "",
+      "createdBy": "System",
+      "createdAt": "2026-10-14"
+    }
+  ],
+  "staffPositionsInitialized": true,
+  "systemConfig": {
+    "organizationName": "Spectrum Credit Limited",
+    "currency": "KES — Kenyan Shilling",
+    "timezone": "Africa/Nairobi (EAT)",
+    "sessionTimeout": 30,
+    "databaseEngine": "Browser Local Storage",
+    "databaseName": "spectrum_lms",
+    "host": "localhost",
+    "port": 5432,
+    "username": "spectrum_admin",
+    "sslMode": "Disabled",
+    "minPasswordLength": 8,
+    "passwordExpiryDays": 90,
+    "maxLoginAttempts": 5,
+    "lockoutMinutes": 15,
+    "mfa": "Optional",
+    "auditLogging": "Enabled",
+    "ipWhitelist": ""
+  },
+  "systemConfigAudit": [],
+  "phone": {
+    "enabled": true,
+    "line": "020 000 4002",
+    "provider": "Safaricom Voice (sandbox)",
+    "sender": "SPECTRUM",
+    "smsCost": 80,
+    "hours": {
+      "open": "08:00",
+      "close": "18:00",
+      "closedDays": [
+        0
+      ]
+    },
+    "greeting": "Thank you for calling Spectrum Credit. Please choose an option.",
+    "voicemail": "You have reached Spectrum Credit outside business hours. Leave your name and lease number and we will call you back.",
+    "menu": [
+      {
+        "key": "1",
+        "label": "Balance and next payment",
+        "action": "balance",
+        "queue": null,
+        "intent": "Balance"
+      },
+      {
+        "key": "2",
+        "label": "Pay by M-PESA",
+        "action": "pay",
+        "queue": null,
+        "intent": "Payment"
+      },
+      {
+        "key": "3",
+        "label": "Talk to collections",
+        "action": "agent",
+        "queue": "Q-COLLECT",
+        "intent": "Collections"
+      },
+      {
+        "key": "4",
+        "label": "Log a dispute",
+        "action": "agent",
+        "queue": "Q-SERVICE",
+        "intent": "Dispute"
+      },
+      {
+        "key": "0",
+        "label": "Speak to an officer",
+        "action": "agent",
+        "queue": "Q-SERVICE",
+        "intent": "Officer"
+      }
+    ],
+    "queues": [
+      {
+        "id": "Q-SERVICE",
+        "name": "Customer service",
+        "members": [
+          "Sales Agent",
+          "Collections Officer"
+        ],
+        "slaSeconds": 45
+      },
+      {
+        "id": "Q-COLLECT",
+        "name": "Collections",
+        "members": [
+          "Collections Officer"
+        ],
+        "slaSeconds": 30
+      },
+      {
+        "id": "Q-SALES",
+        "name": "New sales",
+        "members": [
+          "Sales Agent"
+        ],
+        "slaSeconds": 60
+      }
+    ],
+    "templates": [
+      {
+        "id": "payment_reminder",
+        "name": "Payment reminder",
+        "category": "servicing",
+        "body": "Hi {name}, {amount} is due on {dueDate} for {lease}. Pay by M-PESA Paybill {paybill}, account {account}."
+      },
+      {
+        "id": "promise_reminder",
+        "name": "Promise follow-up",
+        "category": "servicing",
+        "body": "Hi {name}, you promised {amount} on {promiseDate} for {lease}. Paybill {paybill}, account {account}."
+      },
+      {
+        "id": "receipt",
+        "name": "Payment received",
+        "category": "servicing",
+        "body": "Thank you {name}. We received {amount} for {lease}. Receipt {receipt}."
+      },
+      {
+        "id": "dispute_update",
+        "name": "Dispute update",
+        "category": "servicing",
+        "body": "Hi {name}, we are reviewing your dispute on {lease}. Reference {ref}."
+      },
+      {
+        "id": "offer",
+        "name": "Offer (marketing)",
+        "category": "marketing",
+        "body": "Hi {name}, upgrade your phone with Spectrum Credit today. Reply STOP to opt out."
+      }
+    ]
+  },
+  "calls": [],
+  "sms": [],
+  "updatedAt": "2026-12-17T09:01:19.992Z"
+}
