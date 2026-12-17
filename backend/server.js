@@ -75,7 +75,7 @@ function parseBody(req) {
     let body = '';
     req.on('data', chunk => {
       body += chunk.toString();
-      if (body.length > 1e6) { // 1MB limit
+      if (body.length > 30e6) { // 30MB limit (shared attachments are embedded in state)
         req.destroy();
         reject(new Error('Payload too large'));
       }
