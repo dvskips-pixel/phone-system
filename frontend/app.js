@@ -68,7 +68,9 @@
   }
 
   const IS_FILE_ORIGIN = location.protocol === 'file:';
-  const STATE_API = IS_FILE_ORIGIN ? 'http://127.0.0.1:3000/api/state' : 'api/state';
+  // GitHub Pages is a static host with no /api/state backend; run from browser storage there.
+  const IS_STATIC_HOST = /(^|\.)github\.io$/i.test(location.hostname);
+  const STATE_API = IS_STATIC_HOST ? null : (IS_FILE_ORIGIN ? 'http://127.0.0.1:3000/api/state' : 'api/state');
   const SYNC_HEADERS = { 'ngrok-skip-browser-warning': '1' };
   let syncTimer = null;
   let syncChain = Promise.resolve();
@@ -92,6 +94,7 @@
   }
 
   async function fetchServerState() {
+    if (!STATE_API) return null;
     try {
       const resp = await fetch(STATE_API, { cache: 'no-store', headers: { ...SYNC_HEADERS } });
       if (!resp.ok) return null;
@@ -174,7 +177,7 @@
   }
 
   function pushServerState() {
-    if (!E) return syncChain;
+    if (!E || !STATE_API) return syncChain;
     syncDirty = false;
     const sent = E.s.updatedAt;
     const payload = JSON.stringify({ state: E.s });
@@ -223,7 +226,7 @@
 
   let pollBusy = false;
   async function refreshFromServer() {
-    if (pollBusy || !E || document.hidden) return;
+    if (!STATE_API || pollBusy || !E || document.hidden) return;
     const dlg = document.getElementById('dlg');
     if (dlg && dlg.open) return;
     const active = document.activeElement;
@@ -3373,7 +3376,7 @@
     render();
   })();
   window.addEventListener('pagehide', () => {
-    if (!E || !syncDirty) return;
+    if (!E || !syncDirty || !STATE_API) return;
     syncDirty = false;
     try {
       const blob = new Blob([JSON.stringify({ state: E.s })], { type: 'text/plain' });
