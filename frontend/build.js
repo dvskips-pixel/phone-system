@@ -20,12 +20,11 @@ const jsFiles = [
   'js/ledger.js',
   'js/engine.js',
   'js/uat.js',
-  'js/app.js',
-  'server.js'
+  'js/app.js'
 ];
 
 jsFiles.forEach(relPath => {
-  const fullPath = path.join(__dirname, '..', relPath);
+  const fullPath = path.join(__dirname, relPath);
   try {
     const code = fs.readFileSync(fullPath, 'utf8');
     new vm.Script(code, { filename: relPath });
@@ -36,9 +35,28 @@ jsFiles.forEach(relPath => {
   }
 });
 
+// Optional server.js (frontend root or backend)
+const serverCandidates = [
+  { label: 'server.js', fullPath: path.join(__dirname, 'server.js') },
+  { label: '../backend/server.js', fullPath: path.join(__dirname, '..', 'backend', 'server.js') }
+];
+const serverFound = serverCandidates.find(c => fs.existsSync(c.fullPath));
+if (serverFound) {
+  try {
+    const code = fs.readFileSync(serverFound.fullPath, 'utf8');
+    new vm.Script(code, { filename: serverFound.label });
+    console.log(`[PASS] Syntax check: ${serverFound.label}`);
+  } catch (err) {
+    console.error(`[FAIL] Syntax check: ${serverFound.label} - ${err.message}`);
+    errors++;
+  }
+} else {
+  console.log('[SKIP] Syntax check: server.js (not present)');
+}
+
 // 2. Validate UAT test suite
 try {
-  const { runAllTests } = require('../js/uat');
+  const { runAllTests } = require('./js/uat');
   const r = runAllTests();
   if (r.failed > 0) {
     console.error(`[FAIL] UAT Tests: ${r.failed} failed out of ${r.total}`);
@@ -53,7 +71,7 @@ try {
 
 // 3. Validate HTML Entry Point
 try {
-  const htmlPath = path.join(__dirname, '..', 'index.html');
+  const htmlPath = path.join(__dirname, 'index.html');
   const html = fs.readFileSync(htmlPath, 'utf8');
   if (!html.includes('Spectrum Credit')) {
     console.error('[FAIL] index.html does not include Spectrum Credit branding');

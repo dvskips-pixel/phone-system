@@ -21,6 +21,10 @@ package-lock.json
 *.db
 *.db-journal
 
+# Environment files
+.env
+.env.*
+
 # IDE and Editor files
 .idea/
 *.sublime-project
@@ -31,3 +35,12 @@ package-lock.json
 # Logs
 logs/
 *.log
+
+# Local tunnel binaries and archives
+/ngrok
+/ngrok.zip
+/cloudflared
+
+# Captured shared runtime state (contains customer data)
+backend/data/seed-state.json
+backend/data/seed-state.*.json

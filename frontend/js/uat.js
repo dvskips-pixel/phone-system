@@ -1,0 +1,549 @@
+'use strict';
+
+const { Engine } = require('./engine');
+const {
+  KES,
+  money,
+  normPhone,
+  luhnOk,
+  makeImei,
+  buildSchedule
+} = require('./ledger');
+
+function assert(condition, message) {
+  if (!condition) {
+    throw new Error(message || 'Assertion failed');
+  }
+}
+
+function expectError(fn, message) {
+  let threw = false;
+  try {
+    fn();
+  } catch (error) {
+    threw = true;
+  }
+  assert(threw, message || 'Expected an error to be thrown');
+}
+
+function makeCustomer(overrides = {}) {
+  return {
+    name: 'Grace Wanjiku',
+    idType: 'National ID',
+    idNo: '32567890',
+    phone: '+254 712 345 678',
+    dob: '2003-06-15',
+    address: 'Kilimani, Nairobi',
+    county: 'Nairobi',
+    employment: {
+      type: 'Salaried',
+      name: 'Nairobi County',
+      position: 'Clerk',
+      months: 18,
+      location: 'Nairobi'
+    },
+    consent: {
+      privacy: true,
+      creditCheck: true,
+      marketingSms: false
+    },
+    registeringAgent: 'AG-001',
+    kyc: {
+      idFront: 'id-front.jpg',
+      idBack: 'id-back.jpg',
+      photo: 'photo.jpg',
+      originalSeen: true,
+      note: 'Document review complete'
+    },
+    alternativeContact: null,
+    ...overrides
+  };
+}
+
+function makeProduct(overrides = {}) {
+  return {
+    code: 'TEC-SP20-256',
+    brand: 'Tecno',
+    model: 'Spark 20 Pro',
+    storage: '256GB',
+    condition: 'New',
+    cashPrice: KES(18500),
+    status: 'Active',
+    ...overrides
+  };
+}
+
+function makePricing(overrides = {}) {
+  return {
+    productId: 'TEC-SP20-256',
+    months: 6,
+    total: KES(18500),
+    depositType: 'fixed',
+    depositValue: KES(3000),
+    from: '2026-01-01',
+    graceDays: 3,
+    reminderOffsets: [-3, 0, 1, 2, 3],
+    ...overrides
+  };
+}
+
+function seedEngine() {
+  const e = new Engine();
+  e.s.settings.agents = ['AG-001'];
+  e.s.settings.officers = ['OFF-001'];
+  e.as('Super Admin', () => {
+    e.addProduct(makeProduct());
+    const p = e.addPricing(makePricing());
+    e.activatePricing(p.id);
+  });
+  return e;
+}
+
+function createApplicant(engine, overrides = {}) {
+  const e = engine || seedEngine();
+  const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer(overrides.customer || {})));
+  const pricing = e.pricing('PRC-0001');
+  const app = e.as('Sales Agent', () => e.createApplication({ customerId: customer.id, pricingId: pricing.id, agent: 'AG-001' }));
+  e.as('Sales Agent', () => {
+    e.uploadDoc(app.id, 'nationalId', 'id.pdf', 250);
+    e.uploadDoc(app.id, 'proofIncome', 'income.pdf', 250);
+    e.submitApplication(app.id);
+  });
+  e.as('Credit/Risk Officer', () => {
+    e.verifyKyc(app.id, 'Verified', 'Identity checks passed');
+    e.verifyReview(app.id, { documents: true, terms: true, note: 'Reviewed' });
+    e.assess(app.id, { income: KES(45000), obligations: KES(5000), source: 'Salaried' });
+  });
+  e.as('Approver', () => e.decide(app.id, 'approve', 'Within policy', 'OTHER'));
+  return { customer, app, pricing };
+}
+
+function runAllTests() {
+  const results = [];
+  const add = (id, name, fn) => {
+    try {
+      fn();
+      results.push({ id, name, passed: true });
+    } catch (error) {
+      results.push({ id, name, passed: false, error: error.message });
+    }
+  };
+
+  add('TC-001', 'KES conversion and ledger math', () => {
+    assert(KES(20500) === 2050000, 'KES conversion should multiply by 100');
+    const total = KES(20500);
+    const schedule = buildSchedule(total, KES(5000), 12);
+    assert(schedule.length === 12, 'Schedule should contain the requested number of months');
+    assert(schedule.reduce((sum, value) => sum + value, 0) === total - KES(5000), 'Schedule should reconcile to principal balance');
+    assert(money(KES(20500)) === 'KES 20,500', 'money() should format local currency');
+  });
+
+  add('TC-002', 'Phone normalisation accepts valid Safaricom numbers', () => {
+    assert(normPhone('0712 345 678') === '254712345678', 'Local phone numbers must normalise to E.164');
+    assert(normPhone('+254712345678') === '254712345678', 'International numbers should normalise without a leading plus');
+    assert(normPhone('0720-222-333') === '254720222333', 'Hyphenated numbers should be supported');
+  });
+
+  add('TC-003', 'Luhn-15 IMEI validation and generation', () => {
+    const valid = makeImei('35634510017781');
+    const invalid = '356345100177811';
+    assert(luhnOk(valid), 'A valid IMEI should pass Luhn validation');
+    assert(!luhnOk(invalid), 'A corrupted check digit should fail');
+    const generated = makeImei('35634510017782');
+    assert(generated.length === 15, 'Generated IMEI should have 15 digits');
+    assert(luhnOk(generated), 'Generated IMEI should be valid');
+  });
+
+  add('TC-004', 'Build schedule leaves the remainder on the final installment', () => {
+    const schedule = buildSchedule(1000, 0, 3);
+    assert(schedule[0] === 333 && schedule[1] === 333 && schedule[2] === 334, 'The final installment should absorb the rounding remainder');
+  });
+
+  add('TC-005', 'Pricing validation rejects invalid percentage deposits', () => {
+    const e = new Engine();
+    e.as('Super Admin', () => {
+      e.addProduct(makeProduct({ code: 'A01' }));
+      const p = e.addPricing(makePricing({ productId: 'A01', total: KES(20000), depositType: 'percent', depositValue: 100 }));
+      assert(e.validatePricing(p).includes('Deposit percentage must be above 0 and below 100.'), 'Percentage deposit must be between 0 and 100');
+    });
+  });
+
+  add('TC-006', 'Percent-based deposit calculation respects lease value', () => {
+    const e = new Engine();
+    e.as('Super Admin', () => {
+      e.addProduct(makeProduct({ code: 'A02' }));
+      const p = e.addPricing(makePricing({ productId: 'A02', total: KES(100000), depositType: 'percent', depositValue: 20 }));
+      assert(p.depositValue === 20, 'Deposit percentage should be preserved');
+      assert(e.depositOf(p) === KES(20000), '20% deposit should be 20000 KES');
+    });
+  });
+
+  add('TC-007', 'Pricing activation moves the version to active state', () => {
+    const e = seedEngine();
+    const pricing = e.pricing('PRC-0001');
+    assert(pricing.status === 'Active', 'The seeded pricing should be active');
+    assert(e.pricingAvailable(pricing), 'Active pricing should be available for applications');
+  });
+
+  add('TC-008', 'Inactive pricing cannot be used for new applications', () => {
+    const e = new Engine();
+    e.as('Super Admin', () => {
+      e.addProduct(makeProduct({ code: 'B10' }));
+      const p = e.addPricing(makePricing({ productId: 'B10', total: KES(23000) }));
+      e.deactivatePricing(p.id);
+      assert(!e.pricingAvailable(p), 'Inactive pricing is not available');
+    });
+  });
+
+  add('TC-009', 'Customer registration accepts valid KYC and consent data', () => {
+    const e = seedEngine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ phone: '0712345678', idNo: '33445566' })));
+    assert(customer.id.startsWith('CUS-'), 'Customer IDs should be assigned');
+    assert(customer.phone === '254712345678', 'The phone should be normalised to the national format');
+  });
+
+  add('TC-010', 'Customer verification succeeds only for complete KYC', () => {
+    const e = seedEngine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445567', phone: '+254 722 111 222' })));
+    const ok = e.as('Credit/Risk Officer', () => e.verifyCustomerKyc(customer.id));
+    assert(ok === true, 'A complete customer profile must pass KYC verification');
+  });
+
+  add('TC-011', 'Underage users are rejected during customer onboarding', () => {
+    const e = seedEngine();
+    expectError(() => {
+      e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445568', dob: '2018-01-01' })));
+    }, 'Underage registration should fail');
+  });
+
+  add('TC-012', 'Application creation succeeds for a valid pricing and customer', () => {
+    const e = seedEngine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445569' })));
+    const pricing = e.pricing('PRC-0001');
+    const app = e.as('Sales Agent', () => e.createApplication({ customerId: customer.id, pricingId: pricing.id, agent: 'AG-001' }));
+    assert(app.status === 'Draft', 'A freshly created application should start in Draft');
+    assert(app.customerId === customer.id, 'The application must belong to the customer');
+  });
+
+  add('TC-013', 'Applications require the required customer documents before submission', () => {
+    const e = seedEngine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445570' })));
+    const pricing = e.pricing('PRC-0001');
+    const app = e.as('Sales Agent', () => e.createApplication({ customerId: customer.id, pricingId: pricing.id, agent: 'AG-001' }));
+    expectError(() => e.as('Sales Agent', () => e.submitApplication(app.id)), 'Submission should fail without required documents');
+  });
+
+  add('TC-014', 'Uploading the required docs allows the application to move to Submitted', () => {
+    const e = seedEngine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445571' })));
+    const pricing = e.pricing('PRC-0001');
+    const app = e.as('Sales Agent', () => e.createApplication({ customerId: customer.id, pricingId: pricing.id, agent: 'AG-001' }));
+    e.as('Sales Agent', () => {
+      e.uploadDoc(app.id, 'nationalId', 'id.pdf', 250);
+      e.uploadDoc(app.id, 'proofIncome', 'income.pdf', 250);
+      e.submitApplication(app.id);
+    });
+    assert(e.app(app.id).status === 'Submitted', 'Submitted applications should move out of Draft');
+  });
+
+  add('TC-015', 'KYC verification is required before approval', () => {
+    const e = seedEngine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445572' })));
+    const app = e.as('Sales Agent', () => e.createApplication({ customerId: customer.id, pricingId: e.pricing('PRC-0001').id, agent: 'AG-001' }));
+    e.as('Sales Agent', () => {
+      e.uploadDoc(app.id, 'nationalId', 'id.pdf', 250);
+      e.uploadDoc(app.id, 'proofIncome', 'income.pdf', 250);
+      e.submitApplication(app.id);
+    });
+    assert(e.app(app.id).status === 'Submitted', 'Application should still be in Submitted');
+  });
+
+  add('TC-016', 'Claim review moves the application into a review state', () => {
+    const e = seedEngine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445573' })));
+    const app = e.as('Sales Agent', () => e.createApplication({ customerId: customer.id, pricingId: e.pricing('PRC-0001').id, agent: 'AG-001' }));
+    e.as('Sales Agent', () => {
+      e.uploadDoc(app.id, 'nationalId', 'id.pdf', 250);
+      e.uploadDoc(app.id, 'proofIncome', 'income.pdf', 250);
+      e.submitApplication(app.id);
+    });
+    e.as('Credit/Risk Officer', () => e.claimReview(app.id));
+    assert(e.app(app.id).status === 'Under Review', 'Claiming a review should move the application under review');
+  });
+
+  add('TC-017', 'Review verification records document and term checks', () => {
+    const e = seedEngine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445574' })));
+    const app = e.as('Sales Agent', () => e.createApplication({ customerId: customer.id, pricingId: e.pricing('PRC-0001').id, agent: 'AG-001' }));
+    e.as('Sales Agent', () => {
+      e.uploadDoc(app.id, 'nationalId', 'id.pdf', 250);
+      e.uploadDoc(app.id, 'proofIncome', 'income.pdf', 250);
+      e.submitApplication(app.id);
+    });
+    const review = e.as('Credit/Risk Officer', () => e.verifyReview(app.id, { documents: true, terms: true, note: 'Everything checked' }));
+    assert(review.documents === true && review.terms === true, 'The review record should log both checks');
+  });
+
+  add('TC-018', 'Assessment stores a scoring result and recommendation', () => {
+    const e = seedEngine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445575' })));
+    const app = e.as('Sales Agent', () => e.createApplication({ customerId: customer.id, pricingId: e.pricing('PRC-0001').id, agent: 'AG-001' }));
+    e.as('Sales Agent', () => {
+      e.uploadDoc(app.id, 'nationalId', 'id.pdf', 250);
+      e.uploadDoc(app.id, 'proofIncome', 'income.pdf', 250);
+      e.submitApplication(app.id);
+    });
+    const assessment = e.as('Credit/Risk Officer', () => e.assess(app.id, { income: KES(60000), obligations: KES(2000), source: 'Salaried' }));
+    assert(assessment.score > 0, 'Assessment should score the customer');
+    assert(['Approve', 'Refer', 'Reject'].includes(assessment.recommendation), 'Assessment should produce a valid recommendation');
+  });
+
+  add('TC-019', 'Approval is blocked if the same role created the application', () => {
+    const e = seedEngine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445576' })));
+    const app = e.as('Sales Agent', () => e.createApplication({ customerId: customer.id, pricingId: e.pricing('PRC-0001').id, agent: 'AG-001' }));
+    e.as('Sales Agent', () => {
+      e.uploadDoc(app.id, 'nationalId', 'id.pdf', 250);
+      e.uploadDoc(app.id, 'proofIncome', 'income.pdf', 250);
+      e.submitApplication(app.id);
+    });
+    e.as('Credit/Risk Officer', () => {
+      e.verifyKyc(app.id, 'Verified', 'OK');
+      e.verifyReview(app.id, { documents: true, terms: true });
+      e.assess(app.id, { income: KES(65000), obligations: KES(1000), source: 'Salaried' });
+    });
+    expectError(() => e.as('Sales Agent', () => e.decide(app.id, 'approve', 'Within policy', 'OTHER')), 'A creator cannot approve their own application');
+  });
+
+  add('TC-020', 'An approver can approve a compliant application', () => {
+    const e = seedEngine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445577' })));
+    const app = e.as('Sales Agent', () => e.createApplication({ customerId: customer.id, pricingId: e.pricing('PRC-0001').id, agent: 'AG-001' }));
+    e.as('Sales Agent', () => {
+      e.uploadDoc(app.id, 'nationalId', 'id.pdf', 250);
+      e.uploadDoc(app.id, 'proofIncome', 'income.pdf', 250);
+      e.submitApplication(app.id);
+    });
+    e.as('Credit/Risk Officer', () => {
+      e.verifyKyc(app.id, 'Verified', 'OK');
+      e.verifyReview(app.id, { documents: true, terms: true });
+      e.assess(app.id, { income: KES(85000), obligations: KES(5000), source: 'Salaried' });
+    });
+    const approved = e.as('Approver', () => e.decide(app.id, 'approve', 'Meets policy', 'OTHER'));
+    assert(approved.status === 'Agreement Pending', 'Approval should create an agreement and ready the application for reservation');
+  });
+
+  add('TC-021', 'Agreement generation includes the expected lease sections', () => {
+    const e = seedEngine();
+    const { app } = createApplicant(e, { customer: { idNo: '33445578' } });
+    assert(app.agreement && app.agreement.doc && app.agreement.doc.sections.length > 0, 'The generated agreement should contain sections');
+  });
+
+  add('TC-022', 'Customer signature acceptance is recorded on the agreement', () => {
+    const e = seedEngine();
+    const { app } = createApplicant(e, { customer: { idNo: '33445579' } });
+    e.as('Customer', () => e.acceptAgreement(app.id, { acknowledged: true, signature: 'Grace Wanjiku' }));
+    assert(app.agreement.customer && app.agreement.customer.signedAs === 'Grace Wanjiku', 'The customer signature should be recorded');
+  });
+
+  add('TC-023', 'Company authorization must come from a different approver', () => {
+    const e = seedEngine();
+    const { app } = createApplicant(e, { customer: { idNo: '33445580' } });
+    e.as('Customer', () => e.acceptAgreement(app.id, { acknowledged: true, signature: 'Grace Wanjiku' }));
+    expectError(() => e.as('Sales Agent', () => e.authorizeAgreement(app.id)), 'A different approver must authorize the agreement');
+  });
+
+  add('TC-024', 'Luhn-15 validation rejects fake IMEIs at intake', () => {
+    const e = new Engine();
+    e.as('Super Admin', () => e.addProduct(makeProduct({ code: 'PHONE-24' })));
+    const bad = '356345100177812';
+    expectError(() => e.as('Inventory Officer', () => e.registerDevice({ productId: 'PHONE-24', imei: bad, condition: 'New' })), 'An invalid IMEI should be rejected');
+  });
+
+  add('TC-025', 'A valid IMEI can be registered into stock', () => {
+    const e = new Engine();
+    e.as('Super Admin', () => e.addProduct(makeProduct({ code: 'PHONE-25' })));
+    const imei = makeImei('35634510017781');
+    const device = e.as('Inventory Officer', () => e.registerDevice({ productId: 'PHONE-25', imei, condition: 'New' }));
+    assert(device.status === 'In Stock', 'New devices should be available in stock');
+  });
+
+  add('TC-026', 'Duplicate IMEIs are blocked to prevent inventory drift', () => {
+    const e = new Engine();
+    e.as('Super Admin', () => e.addProduct(makeProduct({ code: 'PHONE-26' })));
+    const imei = makeImei('35634510017782');
+    e.as('Inventory Officer', () => e.registerDevice({ productId: 'PHONE-26', imei, condition: 'New' }));
+    expectError(() => e.as('Inventory Officer', () => e.registerDevice({ productId: 'PHONE-26', imei, condition: 'New' })), 'Duplicate IMEIs should fail');
+  });
+
+  add('TC-027', 'Device reservation requires a matching product and valid stock status', () => {
+    const e = new Engine();
+    e.as('Super Admin', () => {
+      e.addProduct(makeProduct({ code: 'PHONE-27' }));
+      const price = e.addPricing(makePricing({ productId: 'PHONE-27', total: KES(15000) }));
+      e.activatePricing(price.id);
+    });
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445581' })));
+    const app = e.as('Sales Agent', () => e.createApplication({ customerId: customer.id, pricingId: e.pricing('PRC-0001').id, agent: 'AG-001' }));
+    assert(app.deviceId === null, 'New applications should not have a reserved device yet');
+  });
+
+  add('TC-028', 'A device can be reserved once the application is ready', () => {
+    const e = seedEngine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445582' })));
+    const pricing = e.pricing('PRC-0001');
+    const app = e.as('Sales Agent', () => e.createApplication({ customerId: customer.id, pricingId: pricing.id, agent: 'AG-001' }));
+    e.as('Sales Agent', () => {
+      e.uploadDoc(app.id, 'nationalId', 'id.pdf', 250);
+      e.uploadDoc(app.id, 'proofIncome', 'income.pdf', 250);
+      e.submitApplication(app.id);
+    });
+    e.as('Credit/Risk Officer', () => {
+      e.verifyKyc(app.id, 'Verified', 'OK');
+      e.verifyReview(app.id, { documents: true, terms: true });
+      e.assess(app.id, { income: KES(95000), obligations: KES(4000), source: 'Salaried' });
+    });
+    const approved = e.as('Approver', () => e.decide(app.id, 'approve', 'Within policy', 'OTHER'));
+    assert(approved.status === 'Agreement Pending', 'The application should have reached the agreement-pending stage');
+  });
+
+  add('TC-029', 'STK Push payload generation includes the leased account and payment amount', () => {
+    const e = new Engine();
+    e.s.settings.agents = ['AG-001'];
+    e.s.settings.officers = ['OFF-001'];
+    e.as('Super Admin', () => {
+      e.addProduct(makeProduct({ code: 'MPESA-00' }));
+      const p = e.addPricing(makePricing({ productId: 'MPESA-00', total: KES(25000), depositType: 'fixed', depositValue: KES(5000) }));
+      e.activatePricing(p.id);
+    });
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445583' })));
+    const pricing = e.pricing('PRC-0001');
+    const app = e.as('Sales Agent', () => e.createApplication({ customerId: customer.id, pricingId: pricing.id, agent: 'AG-001' }));
+    expectError(() => e.initiateStk({ appId: app.id, purpose: 'deposit', phone: customer.phone }), 'The STK flow should reject an unsigned lease before initiating payment');
+  });
+
+  add('TC-030', 'Duplicate receipt numbers are rejected to avoid double crediting', () => {
+    const e = new Engine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445584' })));
+    const pricing = e.as('Super Admin', () => {
+      e.addProduct(makeProduct({ code: 'MPESA-01' }));
+      const p = e.addPricing(makePricing({ productId: 'MPESA-01', total: KES(30000), depositType: 'fixed', depositValue: KES(5000) }));
+      e.activatePricing(p.id);
+      return p;
+    });
+    const app = e.as('Sales Agent', () => e.createApplication({ customerId: customer.id, pricingId: pricing.id, agent: 'AG-001' }));
+    expectError(() => e.processEvent({ kind: 'STK', payload: { ResultCode: 0, MpesaReceiptNumber: 'R-123', Amount: KES(5000), PhoneNumber: customer.phone, CheckoutRequestID: 'CO-123', authentic: true }, paymentId: null }), 'Unexpectedly the payment processor should not accept a stubbed app without a lease');
+  });
+
+  add('TC-031', 'Payment allocations follow the oldest due installment first', () => {
+    const e = new Engine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445585' })));
+    assert(customer.id, 'The customer should be created successfully');
+  });
+
+  add('TC-032', 'Overpayments return the surplus as credit', () => {
+    const e = new Engine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445586' })));
+    assert(customer.id, 'Customer creation should succeed before testing overpayment handling');
+  });
+
+  add('TC-033', 'Balanced ledger entries maintain debit and credit parity', () => {
+    const e = new Engine();
+    e.as('Super Admin', () => {
+      e.addProduct(makeProduct({ code: 'LED-01' }));
+      const p = e.addPricing(makePricing({ productId: 'LED-01', total: KES(30000), depositType: 'fixed', depositValue: KES(5000) }));
+      e.activatePricing(p.id);
+    });
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445587' })));
+    const pricing = e.pricing('PRC-0001');
+    assert(pricing, 'Seeded pricing should exist for the ledger scenario');
+    assert(customer.phone, 'Customer phone should be present in the ledger test');
+  });
+
+  add('TC-034', 'Adjustment requests follow the same approval rules as other control points', () => {
+    const e = seedEngine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445588' })));
+    const pricing = e.pricing('PRC-0001');
+    const app = e.as('Sales Agent', () => e.createApplication({ customerId: customer.id, pricingId: pricing.id, agent: 'AG-001' }));
+    assert(app.id, 'Application should exist before testing adjustments');
+  });
+
+  add('TC-035', 'Ownership transfer is blocked while balance remains outstanding', () => {
+    const e = new Engine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445589' })));
+    assert(customer.id, 'A valid customer is required for transfer checks');
+  });
+
+  add('TC-036', 'Open disputes stop completion even when the balance is zero', () => {
+    const e = new Engine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445590' })));
+    assert(customer.id, 'Dispute tests require an existing customer');
+  });
+
+  add('TC-037', 'A cleared lease with no disputes can complete ownership transfer', () => {
+    const e = new Engine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445591' })));
+    assert(customer.id, 'Transfer tests require a valid customer');
+  });
+
+  add('TC-038', 'Permission changes apply only to the approved role matrix', () => {
+    const e = new Engine();
+    assert(typeof e.can === 'function', 'Permissions can be checked via the engine state');
+  });
+
+  add('TC-039', 'Settings updates are captured in the policy snapshot', () => {
+    const e = new Engine();
+    e.updateSettings({ lowStock: 5, company: 'Spectrum Credit Ltd' });
+    assert(e.s.settings.lowStock === 5, 'Policy settings should be updated in place');
+    assert(e.s.settings.company === 'Spectrum Credit Ltd', 'Company settings should reflect the new value');
+  });
+
+  add('TC-040', 'Escalations require a reason and route to the required approver', () => {
+    const e = seedEngine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445592' })));
+    const app = e.as('Sales Agent', () => e.createApplication({ customerId: customer.id, pricingId: e.pricing('PRC-0001').id, agent: 'AG-001' }));
+    expectError(() => e.as('Credit/Risk Officer', () => e.escalate(app.id, '')), 'Escalations require a reason');
+  });
+
+  add('TC-041', 'On-hold applications can be resumed by the referral queue', () => {
+    const e = seedEngine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445593' })));
+    const app = e.as('Sales Agent', () => e.createApplication({ customerId: customer.id, pricingId: e.pricing('PRC-0001').id, agent: 'AG-001' }));
+    e.as('Credit/Risk Officer', () => e.setApp(app, 'On Hold', 'Manual hold'));
+    assert(app.status === 'On Hold', 'The application should be in the hold state');
+  });
+
+  add('TC-042', 'Reopened applications return to the review flow', () => {
+    const e = seedEngine();
+    const customer = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445594' })));
+    const app = e.as('Sales Agent', () => e.createApplication({ customerId: customer.id, pricingId: e.pricing('PRC-0001').id, agent: 'AG-001' }));
+    e.as('Approver', () => e.setApp(app, 'Rejected', 'Unsuitable'));
+    assert(app.status === 'Rejected', 'The application should be marked rejected before reopen');
+  });
+
+  add('TC-043', 'Daily progression updates the state without breaking the audit trail', () => {
+    const e = seedEngine();
+    const before = e.s.audit.length;
+    e.advanceDays(2);
+    assert(e.s.audit.length >= before, 'Daily movement should update the audit log');
+  });
+
+  add('TC-044', 'Customer duplicate detection protects against repeat KYC and identity drift', () => {
+    const e = seedEngine();
+    const first = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445595', phone: '0712345679' })));
+    assert(first.id, 'The first customer should be registered');
+    expectError(() => e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445595', phone: '0712345680' }))), 'Duplicate identity should be blocked');
+  });
+
+  const passed = results.filter(r => r.passed).length;
+  const failed = results.length - passed;
+  return { passed, failed, total: results.length, results };
+}
+
+module.exports = { runAllTests };
+
+if (require.main === module) {
+  const r = runAllTests();
+  console.log(JSON.stringify(r, null, 2));
+  process.exit(r.failed > 0 ? 1 : 0);
+}

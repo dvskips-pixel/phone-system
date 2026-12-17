@@ -67,46 +67,181 @@
     });
   }
 
-  async function loadEngine() {
+  const IS_FILE_ORIGIN = location.protocol === 'file:';
+  const STATE_API = IS_FILE_ORIGIN ? 'http://127.0.0.1:3000/api/state' : 'api/state';
+  const SYNC_HEADERS = { 'ngrok-skip-browser-warning': '1' };
+  let syncTimer = null;
+  let syncChain = Promise.resolve();
+  let syncDirty = false;
+
+  function readLocalState() {
     try {
-      let raw = localStorage.getItem(KEY);
-      if (raw) {
-        const s = JSON.parse(raw);
-        if (s && s.v === 3) {
-          if (s.settings && s.settings.company && s.settings.company.includes('Spectrum')) {
-            s.settings.company = 'Spectrum Credit Limited';
-          }
-          return new Engine(s);
+      const raw = localStorage.getItem(KEY);
+      if (!raw) return null;
+      const s = JSON.parse(raw);
+      if (s && s.v === 3) {
+        if (s.settings && s.settings.company && s.settings.company.includes('Spectrum')) {
+          s.settings.company = 'Spectrum Credit Limited';
         }
-      }
-      // Drop earlier seeded/demo state when migrating to the clean workspace.
-      localStorage.removeItem('spectrum-credit-state-v3');
-      localStorage.removeItem('Spectrum-credit-state-v3');
-      // No local state — try to load bundled seed data so visitors see demo content.
-      try {
-        const resp = await fetch('data/seed-state.json', { cache: 'no-cache' });
-        if (resp.ok) {
-          const s = await resp.json();
-          if (s && s.v === 3) {
-            console.log('Loaded seed state from data/seed-state.json');
-            return new Engine(s);
-          }
-        }
-      } catch (e) {
-        console.warn('Could not load seed state:', e);
+        return s;
       }
     } catch (e) {
       console.warn('Failed to load state from localStorage:', e);
     }
+    return null;
+  }
+
+  async function fetchServerState() {
+    try {
+      const resp = await fetch(STATE_API, { cache: 'no-store', headers: { ...SYNC_HEADERS } });
+      if (!resp.ok) return null;
+      const ct = resp.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) return null;
+      const s = await resp.json();
+      return s && s.v === 3 ? s : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function stateWeight(s) {
+    if (!s || typeof s !== 'object') return 0;
+    const keys = ['customers', 'apps', 'leases', 'payments', 'devices', 'products', 'pricings',
+      'ledger', 'events', 'tasks', 'notifs', 'adjustments', 'disputes', 'staff', 'staffAssignments',
+      'staffPositions', 'audit', 'systemConfigAudit'];
+    return keys.reduce((n, k) => n + (Array.isArray(s[k]) ? s[k].length : 0), 0);
+  }
+
+  function businessWeight(s) {
+    if (!s || typeof s !== 'object') return 0;
+    const keys = ['customers', 'apps', 'leases', 'payments', 'devices', 'products', 'pricings',
+      'ledger', 'tasks', 'adjustments', 'disputes'];
+    return keys.reduce((n, k) => n + (Array.isArray(s[k]) ? s[k].length : 0), 0);
+  }
+
+  async function loadEngine() {
+    const local = readLocalState();
+    const server = await fetchServerState();
+    if (local && server) {
+      // When opened straight from disk (file://), the local data is the user's working copy.
+      if (IS_FILE_ORIGIN && businessWeight(local) >= 1) return new Engine(local);
+      const lt = Date.parse(local.updatedAt || '');
+      const st = Date.parse(server.updatedAt || '');
+      if (Number.isNaN(lt)) {
+        // Legacy local state saved before shared sync existed.
+        const isLocalHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.protocol === 'file:';
+        const bwLocal = businessWeight(local), bwServer = businessWeight(server);
+        return new Engine((isLocalHost ? bwLocal >= bwServer : bwLocal > bwServer) ? local : server);
+      }
+      if (Number.isNaN(st)) return new Engine(local);
+      if (lt !== st) return new Engine(lt > st ? local : server);
+      return new Engine(stateWeight(local) >= stateWeight(server) ? local : server);
+    }
+    if (server) {
+      console.log('Loaded shared state from /api/state');
+      return new Engine(server);
+    }
+    if (local) return new Engine(local);
+    // Drop earlier seeded/demo state when migrating to the clean workspace.
+    try {
+      localStorage.removeItem('spectrum-credit-state-v3');
+      localStorage.removeItem('Spectrum-credit-state-v3');
+    } catch (e) {}
+    // No local or server state — try the bundled seed file (static deployments).
+    try {
+      const resp = await fetch('data/seed-state.json', { cache: 'no-cache', headers: { ...SYNC_HEADERS } });
+      if (resp.ok) {
+        const ct = resp.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) return new Engine(Engine.blank());
+        const s = await resp.json();
+        if (s && s.v === 3) {
+          console.log('Loaded seed state from data/seed-state.json');
+          return new Engine(s);
+        }
+      }
+    } catch (e) {
+      console.warn('Could not load seed state:', e);
+    }
     return new Engine(Engine.blank());
   }
 
-
-  function save() {
+  function saveLocalOnly() {
     try {
       localStorage.setItem(KEY, JSON.stringify(E.s));
     } catch (e) {
       console.warn('Failed to save state to localStorage:', e);
+    }
+  }
+
+  function pushServerState() {
+    if (!E) return syncChain;
+    syncDirty = false;
+    const sent = E.s.updatedAt;
+    const payload = JSON.stringify({ state: E.s });
+    syncChain = syncChain.catch(() => {}).then(async () => {
+      try {
+        const resp = await fetch(STATE_API, {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json', ...SYNC_HEADERS },
+          body: payload
+        });
+        if (!resp.ok) throw new Error('Server returned ' + resp.status);
+        const data = await resp.json();
+        if (data && data.updatedAt && E && E.s.updatedAt === sent) {
+          E.s.updatedAt = data.updatedAt;
+          saveLocalOnly();
+        }
+      } catch (err) {
+        // Simple cross-origin fallback for file:// pages where preflight/CORS may be restricted.
+        await fetch(STATE_API, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain' },
+          body: payload
+        });
+      }
+    }).catch(e => console.warn('Could not sync state to server:', e));
+    return syncChain;
+  }
+
+  function scheduleServerSync() {
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => {
+      syncTimer = null;
+      pushServerState();
+    }, 150);
+  }
+
+  function save() {
+    if (!E) return;
+    E.s.updatedAt = new Date().toISOString();
+    saveLocalOnly();
+    syncDirty = true;
+    scheduleServerSync();
+  }
+
+  let pollBusy = false;
+  async function refreshFromServer() {
+    if (pollBusy || !E || document.hidden) return;
+    const dlg = document.getElementById('dlg');
+    if (dlg && dlg.open) return;
+    const active = document.activeElement;
+    if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
+    pollBusy = true;
+    try {
+      const server = await fetchServerState();
+      if (!server || !server.updatedAt) return;
+      const st = Date.parse(server.updatedAt);
+      const lt = Date.parse(E.s.updatedAt || '');
+      if (Number.isNaN(st) || (!Number.isNaN(lt) && st <= lt)) return;
+      const role = E.role;
+      E = new Engine(server);
+      E.role = role;
+      saveLocalOnly();
+      render();
+    } finally {
+      pollBusy = false;
     }
   }
 
@@ -799,6 +934,7 @@
       renderLogin();
       return;
     }
+    if (!E) return;
     renderShell();
     showTime();
     const v = ui.view;
@@ -3221,15 +3357,6 @@
   // Initialize
   (async () => {
     E = await loadEngine();
-    try {
-      if (localStorage.getItem(AUDIT_CLEAR_KEY) !== '1') {
-        E.s.audit = [];
-        if (Array.isArray(E.s.systemConfigAudit)) E.s.systemConfigAudit = [];
-        localStorage.setItem(AUDIT_CLEAR_KEY, '1');
-      }
-    } catch (e) {
-      console.warn('Could not clear stored audit history:', e);
-    }
     let savedTheme = null;
     try { savedTheme = localStorage.getItem(THEME_KEY); } catch (e) { console.warn('Could not load theme preference.', e); }
     applyTheme(savedTheme || (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
@@ -3245,6 +3372,18 @@
     save();
     render();
   })();
+  window.addEventListener('pagehide', () => {
+    if (!E || !syncDirty) return;
+    syncDirty = false;
+    try {
+      const blob = new Blob([JSON.stringify({ state: E.s })], { type: 'text/plain' });
+      if (navigator.sendBeacon) navigator.sendBeacon(STATE_API, blob);
+    } catch (e) {}
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshFromServer();
+  });
+  setInterval(refreshFromServer, 5000);
   render();
   setInterval(showTime, 1000);
 })();

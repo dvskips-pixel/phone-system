@@ -39,13 +39,33 @@ const MIME_TYPES = {
 
 // In-memory audit log for server-side events
 const serverAuditLogs = [];
+const STATE_FILE = path.join(__dirname, 'data', 'seed-state.json');
+
+function readSharedState() {
+  try {
+    const raw = fs.readFileSync(STATE_FILE, 'utf8');
+    const state = JSON.parse(raw);
+    return state && typeof state === 'object' ? state : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+function writeSharedState(state) {
+  fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
+  const tmp = `${STATE_FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
+  fs.renameSync(tmp, STATE_FILE);
+}
 
 function jsonResponse(res, statusCode, data) {
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With'
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, ngrok-skip-browser-warning',
+    'Access-Control-Allow-Private-Network': 'true',
+    'Cache-Control': 'no-store'
   });
   res.end(JSON.stringify(data, null, 2));
 }
@@ -82,7 +102,9 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With'
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, ngrok-skip-browser-warning',
+      'Access-Control-Allow-Private-Network': 'true',
+      'Cache-Control': 'no-store'
     });
     res.end();
     return;
@@ -228,7 +250,32 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      // 10. Audit Logs
+      // 10. Shared application state (read/write so every visitor sees the same data)
+      if (pathname === '/api/state' && method === 'GET') {
+        const state = readSharedState();
+        if (!state) return jsonResponse(res, 404, { error: 'No shared state has been saved yet' });
+        return jsonResponse(res, 200, state);
+      }
+
+      if ((pathname === '/api/state' || pathname === '/api/sync/localstorage') && method === 'POST') {
+        const body = await parseBody(req);
+        const state = body.state || body;
+        if (!state || typeof state !== 'object' || state.v !== 3) {
+          return jsonResponse(res, 400, { error: 'Invalid state data' });
+        }
+        state.updatedAt = new Date().toISOString();
+        writeSharedState(state);
+        return jsonResponse(res, 200, {
+          success: true,
+          updatedAt: state.updatedAt,
+          customers: Array.isArray(state.customers) ? state.customers.length : 0,
+          apps: Array.isArray(state.apps) ? state.apps.length : 0,
+          leases: Array.isArray(state.leases) ? state.leases.length : 0,
+          payments: Array.isArray(state.payments) ? state.payments.length : 0
+        });
+      }
+
+      // 11. Audit Logs
       if (pathname === '/api/audit' && method === 'GET') {
         return jsonResponse(res, 200, {
           count: serverAuditLogs.length,

@@ -21,8 +21,31 @@ const {
 
 class Engine {
   constructor(s) {
-    this.s = s || Engine.blank();
+    this.s = Engine.normalize(s);
     this.role = 'Super Admin';
+  }
+
+  static normalize(s) {
+    const base = Engine.blank();
+    if (!s || typeof s !== 'object') return base;
+    const out = Object.assign({}, base, s);
+    out.perms = Object.assign({}, base.perms, s.perms && typeof s.perms === 'object' ? s.perms : {});
+    Object.keys(base.perms).forEach(k => {
+      if (!Array.isArray(out.perms[k])) out.perms[k] = [...base.perms[k]];
+    });
+    out.settings = Object.assign({}, base.settings, s.settings && typeof s.settings === 'object' ? s.settings : {});
+    out.settings.clauses = Object.assign({}, base.settings.clauses,
+      out.settings.clauses && typeof out.settings.clauses === 'object' ? out.settings.clauses : {});
+    out.seq = out.seq && typeof out.seq === 'object' ? out.seq : {};
+    out.receipts = out.receipts && typeof out.receipts === 'object' ? out.receipts : {};
+    out.sim = Object.assign({}, base.sim, out.sim && typeof out.sim === 'object' ? out.sim : {});
+    ['products', 'pricings', 'customers', 'apps', 'devices', 'leases', 'payments',
+      'events', 'ledger', 'tasks', 'notifs', 'adjustments', 'disputes', 'audit'].forEach(k => {
+      if (!Array.isArray(out[k])) out[k] = [];
+    });
+    out.v = 3;
+    if (!out.date) out.date = base.date;
+    return out;
   }
 
   static blank(date = '2026-10-14') {

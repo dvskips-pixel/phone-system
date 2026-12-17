@@ -6,14 +6,5 @@
 	"files.associations": {
 		"*.embeddedhtml": "html",
 		"**/.php-accessor/**/*.php": "php"
-	},
-	"cSpell.words": [
-		"Baringo",
-		"Bomet",
-		"elig",
-		"noopener",
-		"Omondi",
-		"pricings",
-		"stkpush"
-	]
+	}
 }
