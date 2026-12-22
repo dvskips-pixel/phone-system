@@ -499,8 +499,12 @@
   const attachmentPreviewUrls = new Map();
   const isImageAttachment = doc => !!doc && (/^image\//i.test(doc.type || '') || /\.(jpe?g|png|gif|webp|bmp)$/i.test(doc.name || ''));
   function attachmentPreviewHtml(doc) {
-    if (!doc || !doc.storageKey || !isImageAttachment(doc)) return '';
-    return `<button type="button" class="attachment-thumb" data-act="viewCustomerAttachment" data-key="${esc(doc.storageKey)}" data-name="${esc(doc.name)}" aria-label="View ${esc(doc.name)}"><img data-attachment-thumb="${esc(doc.storageKey)}" alt="Preview of ${esc(doc.name)}"></button>`;
+    if (!doc || !doc.storageKey) return '';
+    if (isImageAttachment(doc)) {
+      return `<button type="button" class="attachment-thumb" data-act="viewCustomerAttachment" data-key="${esc(doc.storageKey)}" data-name="${esc(doc.name)}" aria-label="View ${esc(doc.name)}"><img data-attachment-thumb="${esc(doc.storageKey)}" alt="Preview of ${esc(doc.name)}"></button>`;
+    }
+    const kind = /\.pdf$/i.test(doc.name || '') || /application\/pdf/i.test(doc.type || '') ? 'PDF' : 'FILE';
+    return `<button type="button" class="attachment-thumb attachment-file" data-act="viewCustomerAttachment" data-key="${esc(doc.storageKey)}" data-name="${esc(doc.name)}" aria-label="View ${esc(doc.name)}"><span class="attachment-file-kind">${kind}</span><span class="attachment-file-name">${esc(doc.name)}</span></button>`;
   }
   function clearAttachmentPreviews() {
     attachmentPreviewUrls.forEach(url => URL.revokeObjectURL(url));
@@ -2076,14 +2080,14 @@
     const docs = Object.entries(DOC_KINDS)
       .map(([k, l]) => {
         const doc = a.docs[k];
-        const view = doc && doc.storageKey
-          ? `<button type="button" class="link small" data-act="viewCustomerAttachment" data-key="${esc(doc.storageKey)}" data-name="${esc(doc.name)}">View attachment</button>`
-          : doc ? '<span class="muted small">Preview unavailable for earlier upload</span>' : '';
         const upload = ['Draft', 'More Information Required'].includes(a.status) && E.can('app.create')
           ? `<input type="file" data-doc="${k}" accept=".pdf,.jpg,.jpeg,.png" style="width:auto;max-width:210px;border:0;padding:0">`
           : '';
         const preview = doc ? attachmentPreviewHtml(doc) : '';
-        return `<li class="attachment-row"><div class="attachment-row-info"><span>${l}${doc ? `<br><span class="muted small">${esc(doc.name)}, ${doc.sizeKB} KB</span>` : ''}</span>${preview}</div><div class="attachment-row-actions">${doc ? chip('Received') + ' ' + view : upload || '<span class="muted small">Missing</span>'}</div></li>`;
+        const action = doc
+          ? (doc.storageKey ? '' : '<span class="muted small">Preview unavailable for earlier upload</span>')
+          : upload || '<span class="muted small">Missing</span>';
+        return `<li class="attachment-row"><div class="attachment-row-info"><span>${l}${doc ? `<br><span class="muted small">${esc(doc.name)}, ${doc.sizeKB} KB</span>` : ''}</span>${preview}</div>${action ? `<div class="attachment-row-actions">${action}</div>` : ''}</li>`;
       })
       .join('');
     const customerKycDocs = [
@@ -2092,7 +2096,7 @@
       ['Customer photo', c.kyc?.documents?.photo],
       ['Proof of address', c.kyc?.documents?.proofAddress]
     ].filter(([, file]) => file);
-    const customerKycPanel = customerKycDocs.length ? `<div class="panel"><h2>Customer KYC attachments</h2><ul class="plain">${customerKycDocs.map(([label, file]) => `<li class="attachment-row"><div class="attachment-row-info"><span>${esc(label)}<br><span class="muted small">${esc(file.name)}</span></span>${attachmentPreviewHtml(file)}</div><div class="attachment-row-actions">${file.storageKey ? `<button type="button" class="link small" data-act="viewCustomerAttachment" data-key="${esc(file.storageKey)}" data-name="${esc(file.name)}">View attachment</button>` : '<span class="muted small">Preview unavailable for earlier upload</span>'}</div></li>`).join('')}</ul></div>` : '';
+    const customerKycPanel = customerKycDocs.length ? `<div class="panel"><h2>Customer KYC attachments</h2><ul class="plain">${customerKycDocs.map(([label, file]) => { const action = file.storageKey ? '' : '<span class="muted small">Preview unavailable for earlier upload</span>'; return `<li class="attachment-row"><div class="attachment-row-info"><span>${esc(label)}<br><span class="muted small">${esc(file.name)}</span></span>${attachmentPreviewHtml(file)}</div>${action ? `<div class="attachment-row-actions">${action}</div>` : ''}</li>`; }).join('')}</ul></div>` : '';
     let act = '';
     const rev = ['Submitted', 'Under Review'].includes(a.status);
     if (['Draft', 'More Information Required'].includes(a.status)) {

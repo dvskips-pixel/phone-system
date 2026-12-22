@@ -1435,6 +1435,34 @@ dialog form.form-grid > .row {
 .attachment-thumb img:not([src]) {
   visibility: hidden;
 }
+.attachment-file {
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  color: var(--ink);
+  text-align: center;
+}
+.attachment-file-kind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 54px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--sel-bg);
+  color: var(--sel-ink);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: .06em;
+}
+.attachment-file-name {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--soft);
+}
 .attachment-preview a {
   color: var(--brand);
   font-size: 13px;
