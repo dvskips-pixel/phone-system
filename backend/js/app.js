@@ -136,6 +136,49 @@
     }
   }
 
+  function embeddedAttachmentMap(state) {
+    const map = new Map();
+    if (!state || typeof state !== 'object') return map;
+    for (const customer of state.customers || []) {
+      const docs = customer.kyc && customer.kyc.documents;
+      if (!docs) continue;
+      for (const slot of Object.keys(docs)) {
+        const doc = docs[slot];
+        if (doc && doc.storageKey && doc.dataUrl) map.set(doc.storageKey, doc);
+      }
+    }
+    for (const app of state.apps || []) {
+      const docs = app.docs || {};
+      for (const kind of Object.keys(docs)) {
+        const doc = docs[kind];
+        if (doc && doc.storageKey && doc.dataUrl) map.set(doc.storageKey, doc);
+      }
+    }
+    return map;
+  }
+
+  // Restore attachment bytes stripped from browser storage before rendering shared state.
+  function mergeAttachmentData(base, source) {
+    if (!base || !source) return base;
+    const attachments = embeddedAttachmentMap(source);
+    if (!attachments.size) return base;
+    const fill = docs => {
+      if (!docs) return;
+      for (const key of Object.keys(docs)) {
+        const doc = docs[key];
+        const match = doc && doc.storageKey && attachments.get(doc.storageKey);
+        if (match && !doc.dataUrl) {
+          doc.dataUrl = match.dataUrl;
+          if (!doc.type && match.type) doc.type = match.type;
+        }
+      }
+    };
+    const out = JSON.parse(JSON.stringify(base));
+    for (const customer of out.customers || []) fill(customer.kyc && customer.kyc.documents);
+    for (const app of out.apps || []) fill(app.docs);
+    return out;
+  }
+
   async function loadEngine() {
     if (IS_STATIC_HOST) {
       const seed = await fetchSeedState();
@@ -148,23 +191,24 @@
         console.log('Loaded published state from data/seed-state.json');
         return new Engine(seed);
       }
+      if (seed && local) return new Engine(mergeAttachmentData(local, seed));
     }
     const local = readLocalState();
     const server = await fetchServerState();
     if (local && server) {
       // When opened straight from disk (file://), the local data is the user's working copy.
-      if (IS_FILE_ORIGIN && businessWeight(local) >= 1) return new Engine(local);
+      if (IS_FILE_ORIGIN && businessWeight(local) >= 1) return new Engine(mergeAttachmentData(local, server));
       const lt = Date.parse(local.updatedAt || '');
       const st = Date.parse(server.updatedAt || '');
       if (Number.isNaN(lt)) {
         // Legacy local state saved before shared sync existed.
         const isLocalHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.protocol === 'file:';
         const bwLocal = businessWeight(local), bwServer = businessWeight(server);
-        return new Engine((isLocalHost ? bwLocal >= bwServer : bwLocal > bwServer) ? local : server);
+        return new Engine((isLocalHost ? bwLocal >= bwServer : bwLocal > bwServer) ? mergeAttachmentData(local, server) : server);
       }
-      if (Number.isNaN(st)) return new Engine(local);
-      if (lt !== st) return new Engine(lt > st ? local : server);
-      return new Engine(stateWeight(local) >= stateWeight(server) ? local : server);
+      if (Number.isNaN(st)) return new Engine(mergeAttachmentData(local, server));
+      if (lt !== st) return new Engine(lt > st ? mergeAttachmentData(local, server) : server);
+      return new Engine(stateWeight(local) >= stateWeight(server) ? mergeAttachmentData(local, server) : server);
     }
     if (server) {
       console.log('Loaded shared state from /api/state');
@@ -193,6 +237,16 @@
         nextDocs[slot] = doc;
       }
       return { ...customer, kyc: { ...customer.kyc, documents: nextDocs } };
+    });
+    copy.apps = (state.apps || []).map(app => {
+      const docs = app.docs;
+      if (!docs) return app;
+      const nextDocs = {};
+      for (const kind of Object.keys(docs)) {
+        const { dataUrl, ...doc } = docs[kind] || {};
+        nextDocs[kind] = doc;
+      }
+      return { ...app, docs: nextDocs };
     });
     return copy;
   }
@@ -310,6 +364,35 @@
     });
   }
 
+  function fileToDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error || new Error('Could not read the file for sharing.'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function findEmbeddedAttachment(key) {
+    if (!E || !Array.isArray(E.s.customers)) return null;
+    for (const customer of E.s.customers) {
+      const docs = customer.kyc && customer.kyc.documents;
+      if (!docs) continue;
+      for (const slot of Object.keys(docs)) {
+        const doc = docs[slot];
+        if (doc && doc.storageKey === key && doc.dataUrl) return doc;
+      }
+    }
+    for (const app of E.s.apps || []) {
+      const docs = app.docs || {};
+      for (const kind of Object.keys(docs)) {
+        const doc = docs[kind];
+        if (doc && doc.storageKey === key && doc.dataUrl) return doc;
+      }
+    }
+    return null;
+  }
+
   async function getCustomerAttachment(key) {
     let local = null;
     try {
@@ -325,22 +408,14 @@
     }
     if (local && local.blob) return local;
     // Shared fallback: attachment bytes embedded in the published/shared state.
-    if (E && Array.isArray(E.s.customers)) {
-      for (const customer of E.s.customers) {
-        const docs = customer.kyc && customer.kyc.documents;
-        if (!docs) continue;
-        for (const slot of Object.keys(docs)) {
-          const doc = docs[slot];
-          if (doc && doc.storageKey === key && doc.dataUrl) {
-            try {
-              const resp = await fetch(doc.dataUrl);
-              const blob = await resp.blob();
-              return { blob, name: doc.name || key, type: doc.type || blob.type || '' };
-            } catch (e) {
-              console.warn('Could not decode shared attachment:', e);
-            }
-          }
-        }
+    const shared = findEmbeddedAttachment(key);
+    if (shared) {
+      try {
+        const resp = await fetch(shared.dataUrl);
+        const blob = await resp.blob();
+        return { blob, name: shared.name || key, type: shared.type || blob.type || '' };
+      } catch (e) {
+        console.warn('Could not decode shared attachment:', e);
       }
     }
     return null;
@@ -385,12 +460,7 @@
     if (!(E.role === 'Sales Agent' && E.can('customer.register')) && !E.can('kyc.verify')) throw new Error('You do not have permission to update customer KYC files.');
     const key = `customer-file-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     await saveCustomerAttachment(key, file);
-    const dataUrl = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(reader.error || new Error('Could not read the file for sharing.'));
-      reader.readAsDataURL(file);
-    });
+    const dataUrl = await fileToDataUrl(file);
     const documents = customer.kyc.documents || (customer.kyc.documents = {});
     const previousKey = documents[slot]?.storageKey;
     documents[slot] = { name: file.name, sizeKB: Math.ceil(file.size / 1024), type: file.type || '', storageKey: key, dataUrl };
@@ -403,6 +473,24 @@
     render();
     if (previousKey) deleteCustomerAttachment(previousKey).catch(error => console.warn('Could not remove replaced attachment.', error));
     toast(`${file.name} attached to ${customer.name}. KYC review is required.`);
+  }
+
+  async function attachApplicationFile(appId, kind, file) {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) throw new Error(`${file.name} is larger than the 5 MB limit.`);
+    if (!/\.(jpe?g|png|pdf)$/i.test(file.name)) throw new Error(`${file.name} must be a JPG, PNG or PDF file.`);
+    const key = `application-file-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const dataUrl = await fileToDataUrl(file);
+    await saveCustomerAttachment(key, file);
+    try {
+      E.uploadDoc(appId, kind, file.name, Math.round(file.size / 1024), { storageKey: key, type: file.type || '', dataUrl });
+    } catch (error) {
+      await deleteCustomerAttachment(key).catch(() => {});
+      throw error;
+    }
+    save();
+    render();
+    toast(`${file.name} attached.`);
   }
 
   const $ = s => document.querySelector(s);
@@ -1943,10 +2031,16 @@
       alt = idx < 0;
     const steps = `<div class="steps">${FLOW.map((s, i) => `<span class="step ${i === idx ? 'now' : !alt && i < idx ? 'done' : ''}">${s}</span>`).join('')}</div>${alt ? `<div class="row small" style="margin-top:6px"><span class="muted">Outcome:</span>${chip(a.status)}</div>` : ''}`;
     const docs = Object.entries(DOC_KINDS)
-      .map(
-        ([k, l]) =>
-          `<li><span>${l}${a.docs[k] ? `<br><span class="muted small">${esc(a.docs[k].name)}, ${a.docs[k].sizeKB} KB</span>` : ''}</span>${a.docs[k] ? chip('Received') : ['Draft', 'More Information Required'].includes(a.status) && E.can('app.create') ? `<input type="file" data-doc="${k}" accept=".pdf,.jpg,.jpeg,.png" style="width:auto;max-width:210px;border:0;padding:0">` : '<span class="muted small">Missing</span>'}</li>`
-      )
+      .map(([k, l]) => {
+        const doc = a.docs[k];
+        const view = doc && doc.storageKey
+          ? `<button type="button" class="link small" data-act="viewCustomerAttachment" data-key="${esc(doc.storageKey)}" data-name="${esc(doc.name)}">View attachment</button>`
+          : doc ? '<span class="muted small">Preview unavailable for earlier upload</span>' : '';
+        const upload = ['Draft', 'More Information Required'].includes(a.status) && E.can('app.create')
+          ? `<input type="file" data-doc="${k}" accept=".pdf,.jpg,.jpeg,.png" style="width:auto;max-width:210px;border:0;padding:0">`
+          : '';
+        return `<li><span>${l}${doc ? `<br><span class="muted small">${esc(doc.name)}, ${doc.sizeKB} KB</span>` : ''}</span>${doc ? chip('Received') + ' ' + view : upload || '<span class="muted small">Missing</span>'}</li>`;
+      })
       .join('');
     const customerKycDocs = [
       ['Identity front', c.kyc?.documents?.idFront],
@@ -2538,7 +2632,7 @@
           }
           if (v.customerPhoto && !/\.(jpe?g|png)$/i.test(v.customerPhoto.name)) throw new Error('The customer photo must be a JPG or PNG file.');
           if (!v.originalSeen) throw new Error('Confirm that you have seen and matched the original identity document.');
-          const storedKeys = [], fileKeys = {};
+          const storedKeys = [], fileKeys = {}, fileData = {};
           let customer;
           try {
             for (const [slot, file] of Object.entries(files)) {
@@ -2547,8 +2641,9 @@
               await saveCustomerAttachment(key, file);
               storedKeys.push(key);
               fileKeys[slot] = key;
+              fileData[slot] = await fileToDataUrl(file);
             }
-            const meta = (file, slot) => file ? { name: file.name, sizeKB: Math.ceil(file.size / 1024), type: file.type || '', storageKey: fileKeys[slot] } : null;
+            const meta = (file, slot) => file ? { name: file.name, sizeKB: Math.ceil(file.size / 1024), type: file.type || '', storageKey: fileKeys[slot], dataUrl: fileData[slot] } : null;
             customer = E.registerCustomer({
               name: v.name, idType: v.idType, idNo: v.idNo.trim(), phone: v.phone, dob: v.dob,
               address: v.address, county: v.county,
@@ -3429,7 +3524,12 @@
     }
     if (el.matches('input[data-doc]')) {
       const f = el.files[0];
-      if (f) run(() => E.uploadDoc(ui.appId, el.dataset.doc, f.name, Math.round(f.size / 1024)), 'Document received.');
+      if (f) {
+        attachApplicationFile(ui.appId, el.dataset.doc, f).catch(error => {
+          toast(error.message, 'bad');
+          render();
+        });
+      }
     }
   });
 

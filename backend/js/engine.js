@@ -534,7 +534,7 @@ class Engine {
     return a;
   }
 
-  uploadDoc(appId, kind, name, sizeKB) {
+  uploadDoc(appId, kind, name, sizeKB, attachment = {}) {
     this.need('app.create');
     const a = this.app(appId);
     if (!['Draft', 'More Information Required'].includes(a.status)) {
@@ -545,6 +545,11 @@ class Engine {
     if (!['pdf', 'jpg', 'jpeg', 'png'].includes(ext)) this.fail('Unsupported file type. Upload a PDF, JPG or PNG.');
     if (sizeKB > 5120) this.fail('File is larger than the 5 MB limit.');
     a.docs[kind] = { name, sizeKB, at: this.s.date };
+    if (attachment && attachment.storageKey) {
+      a.docs[kind].storageKey = attachment.storageKey;
+      if (attachment.type) a.docs[kind].type = attachment.type;
+      if (attachment.dataUrl) a.docs[kind].dataUrl = attachment.dataUrl;
+    }
     this.log('DOC', a.ref, `${DOC_KINDS[kind]} uploaded (${name})`);
   }
 
