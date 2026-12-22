@@ -5171,7 +5171,11 @@ if (typeof window !== 'undefined') {
     if (IS_STATIC_HOST) {
       const seed = await fetchSeedState();
       const local = readLocalState();
-      if (seed && (!local || (Date.parse(seed.updatedAt || '') || 0) >= (Date.parse(local.updatedAt || '') || 0))) {
+      const seedTime = Date.parse((seed && seed.updatedAt) || '') || 0;
+      const localTime = Date.parse((local && local.updatedAt) || '') || 0;
+      const seedHasData = businessWeight(seed) > 0;
+      const localHasData = businessWeight(local) > 0;
+      if (seed && (!local || (seedHasData && !localHasData) || seedTime >= localTime)) {
         console.log('Loaded published state from data/seed-state.json');
         return new Engine(seed);
       }
