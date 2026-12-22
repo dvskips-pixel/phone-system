@@ -1395,6 +1395,46 @@ dialog form.form-grid > .row {
   opacity: 0;
   cursor: pointer;
 }
+.attachment-row-info {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.attachment-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.attachment-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 180px;
+  height: 130px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--hover);
+  cursor: zoom-in;
+}
+.attachment-thumb:hover,
+.attachment-thumb:focus-visible {
+  border-color: var(--sel-ink);
+  outline: none;
+}
+.attachment-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.attachment-thumb img:not([src]) {
+  visibility: hidden;
+}
 .attachment-preview a {
   color: var(--brand);
   font-size: 13px;
