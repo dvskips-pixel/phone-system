@@ -7,7 +7,8 @@
   <title>Spectrum Credit: Phone Lease Desk</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"></noscript>
   <script>
     // Apply the saved colour theme before the stylesheet loads to avoid a light flash.
     (function () {
@@ -2127,9 +2128,7 @@ details > summary::-webkit-details-marker {
   color: #fff;
   background:
     linear-gradient(120deg, rgba(10, 29, 61, .88) 0%, rgba(13, 37, 76, .77) 48%, rgba(12, 31, 64, .70) 100%),
-    url("../assets/images/spectrum-office.jpg") center / cover no-repeat,
-    /* Fallback for the flattened GitHub Pages export, where the photo sits beside app.css. */
-    url("spectrum-office.jpg") center / cover no-repeat;
+    url("assets/images/spectrum-office.jpg") center / cover no-repeat;
 }
 .login-brand-panel::before,
 .login-brand-panel::after {
@@ -2655,9 +2654,7 @@ details > summary::-webkit-details-marker {
 .login-brand-panel {
   background:
     linear-gradient(110deg, rgba(8, 24, 51, .90) 0%, rgba(12, 35, 72, .76) 62%, rgba(12, 31, 64, .62) 100%),
-    url("../assets/images/spectrum-office.jpg") center / cover no-repeat,
-    /* Fallback for the flattened GitHub Pages export, where the photo sits beside app.css. */
-    url("spectrum-office.jpg") center / cover no-repeat;
+    url("assets/images/spectrum-office.jpg") center / cover no-repeat;
 }
 .login-brand-copy { transform: none; }
 
@@ -3021,7 +3018,6 @@ if (typeof window !== 'undefined') {
   window.SpectrumLedgerLedger = window.SpectrumLedger;
 }
 })();
-
 
   </script>
   <script>
@@ -5179,6 +5175,7 @@ if (typeof window !== 'undefined') {
   let syncTimer = null;
   let syncChain = Promise.resolve();
   let syncDirty = false;
+  let stateEtag = null;
 
   function readLocalState() {
     try {
@@ -5200,10 +5197,15 @@ if (typeof window !== 'undefined') {
   async function fetchServerState() {
     if (!STATE_API) return null;
     try {
-      const resp = await fetch(STATE_API, { cache: 'no-store', headers: { ...SYNC_HEADERS } });
+      const headers = { ...SYNC_HEADERS };
+      if (stateEtag) headers['If-None-Match'] = stateEtag;
+      const resp = await fetch(STATE_API, { cache: 'no-store', headers });
+      if (resp.status === 304) return null;
       if (!resp.ok) return null;
       const ct = resp.headers.get('content-type') || '';
       if (!ct.includes('application/json')) return null;
+      const etag = resp.headers.get('etag');
+      if (etag) stateEtag = etag;
       const s = await resp.json();
       return s && s.v === 3 ? s : null;
     } catch (e) {
@@ -5248,14 +5250,14 @@ if (typeof window !== 'undefined') {
       if (!docs) continue;
       for (const slot of Object.keys(docs)) {
         const doc = docs[slot];
-        if (doc && doc.storageKey && doc.dataUrl) map.set(doc.storageKey, doc);
+        if (doc && doc.storageKey && (doc.dataUrl || doc.url)) map.set(doc.storageKey, doc);
       }
     }
     for (const app of state.apps || []) {
       const docs = app.docs || {};
       for (const kind of Object.keys(docs)) {
         const doc = docs[kind];
-        if (doc && doc.storageKey && doc.dataUrl) map.set(doc.storageKey, doc);
+        if (doc && doc.storageKey && (doc.dataUrl || doc.url)) map.set(doc.storageKey, doc);
       }
     }
     return map;
@@ -5271,8 +5273,9 @@ if (typeof window !== 'undefined') {
       for (const key of Object.keys(docs)) {
         const doc = docs[key];
         const match = doc && doc.storageKey && attachments.get(doc.storageKey);
-        if (match && !doc.dataUrl) {
-          doc.dataUrl = match.dataUrl;
+        if (match) {
+          if (!doc.dataUrl && match.dataUrl) doc.dataUrl = match.dataUrl;
+          if (!doc.url && match.url) doc.url = match.url;
           if (!doc.type && match.type) doc.type = match.type;
         }
       }
@@ -5378,6 +5381,8 @@ if (typeof window !== 'undefined') {
         });
         if (!resp.ok) throw new Error('Server returned ' + resp.status);
         const data = await resp.json();
+        const etag = resp.headers.get('etag');
+        if (etag) stateEtag = etag;
         if (data && data.updatedAt && E && E.s.updatedAt === sent) {
           E.s.updatedAt = data.updatedAt;
           saveLocalOnly();
@@ -5484,14 +5489,14 @@ if (typeof window !== 'undefined') {
       if (!docs) continue;
       for (const slot of Object.keys(docs)) {
         const doc = docs[slot];
-        if (doc && doc.storageKey === key && doc.dataUrl) return doc;
+        if (doc && doc.storageKey === key && (doc.dataUrl || doc.url)) return doc;
       }
     }
     for (const app of E.s.apps || []) {
       const docs = app.docs || {};
       for (const kind of Object.keys(docs)) {
         const doc = docs[kind];
-        if (doc && doc.storageKey === key && doc.dataUrl) return doc;
+        if (doc && doc.storageKey === key && (doc.dataUrl || doc.url)) return doc;
       }
     }
     return null;
@@ -5515,7 +5520,8 @@ if (typeof window !== 'undefined') {
     const shared = findEmbeddedAttachment(key);
     if (shared) {
       try {
-        const resp = await fetch(shared.dataUrl);
+        const resp = await fetch(shared.dataUrl || shared.url, { headers: { ...SYNC_HEADERS } });
+        if (!resp.ok) throw new Error('Attachment returned ' + resp.status);
         const blob = await resp.blob();
         return { blob, name: shared.name || key, type: shared.type || blob.type || '' };
       } catch (e) {
@@ -5534,7 +5540,7 @@ if (typeof window !== 'undefined') {
       if (!docs) continue;
       for (const slot of Object.keys(docs)) {
         const doc = docs[slot];
-        if (!doc || doc.dataUrl || !doc.storageKey) continue;
+        if (!doc || doc.dataUrl || doc.url || !doc.storageKey) continue;
         try {
           const record = await getCustomerAttachment(doc.storageKey);
           if (!record || !record.blob) continue;
@@ -6111,7 +6117,7 @@ if (typeof window !== 'undefined') {
     const currentPage = NAV.find(([key]) => key === ui.view || (key === 'leases' && ui.view === 'lease') || (key === 'applications' && ui.view === 'app'));
 
     $('#sidebarBrand').innerHTML = `<button class="brand" data-act="nav" data-id="overview" aria-label="Spectrum Credit overview">
-      <img class="brand-logo sidebar-logo" src="assets/images/spectrum-credit-logo.png" alt="">
+      <img class="brand-logo sidebar-logo" src="assets/images/spectrum-credit-logo.svg" alt="">
     </button>`;
 
     $('#sidebarSearch').innerHTML = `<div class="search-box" role="search">
@@ -6170,7 +6176,7 @@ if (typeof window !== 'undefined') {
       $('#loginScreen').innerHTML = `<section class="forgot-screen">
         <section class="login-brand-panel" aria-label="Spectrum Credit">
           <div class="login-brand-copy">
-            <div class="login-brand-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.png" alt=""></div>
+            <div class="login-brand-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.svg" alt=""></div>
             <h1>Your lease operations, in one place.</h1>
             <p>Manage phone-finance applications, active leases, repayments and collections.</p>
           </div>
@@ -6191,14 +6197,14 @@ if (typeof window !== 'undefined') {
     const magicLinkLogin = ui.loginMethod === 'magic';
     $('#loginScreen').innerHTML = `<section class="login-brand-panel" aria-label="Spectrum Credit">
       <div class="login-brand-copy">
-        <div class="login-brand-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.png" alt=""></div>
+        <div class="login-brand-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.svg" alt=""></div>
         <h1>Your lease operations, in one place.</h1>
         <p>Manage phone-finance applications, active leases, repayments and collections.</p>
       </div>
     </section>
     <section class="login-form-panel">
       <form class="login-form" id="loginForm">
-        <div class="login-mini-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.png" alt=""></div>
+        <div class="login-mini-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.svg" alt=""></div>
         <h2>Welcome Back</h2>
         <p class="login-subtitle">Please sign in to your account</p>
         <div class="login-methods" role="group" aria-label="Choose a sign-in method">
@@ -8685,17 +8691,17 @@ if (typeof window !== 'undefined') {
     }
   });
 
+  const clockDateFormatter = new Intl.DateTimeFormat('en-GB', {
+    weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Africa/Nairobi'
+  });
+  const clockTimeFormatter = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'Africa/Nairobi'
+  });
   function showTime() {
     const el = document.getElementById('currentTime');
     if (!el) return;
     const now = new Date();
-    const date = new Intl.DateTimeFormat('en-GB', {
-      weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Africa/Nairobi'
-    }).format(now);
-    const time = new Intl.DateTimeFormat('en-GB', {
-      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'Africa/Nairobi'
-    }).format(now);
-    el.textContent = `${date} • ${time}`;
+    el.textContent = `${clockDateFormatter.format(now)} • ${clockTimeFormatter.format(now)}`;
   }
 
   // Initialize
@@ -8709,13 +8715,22 @@ if (typeof window !== 'undefined') {
       E.s.perms['adjust.approve'].push('Super Admin');
     }
     E.role = 'Super Admin';
-    try { await embedLocalAttachments(); } catch (e) { console.warn('Attachment migration failed:', e); }
+    const migrateSnapshot = () => JSON.stringify({
+      perms: E.s.perms, settings: E.s.settings, staff: E.s.staff, staffAssignments: E.s.staffAssignments,
+      staffChangeRequests: E.s.staffChangeRequests, staffPositions: E.s.staffPositions,
+      staffPositionsInitialized: E.s.staffPositionsInitialized,
+      systemConfig: E.s.systemConfig, systemConfigAudit: E.s.systemConfigAudit
+    });
+    const beforeMigrations = migrateSnapshot();
+    let embeddedAttachments = false;
+    try { embeddedAttachments = await embedLocalAttachments(); } catch (e) { console.warn('Attachment migration failed:', e); }
     ensureStaffRecords();
     ensureSystemConfig();
     E.s.perms['audit.view'] = ['Super Admin'];
     syncStaffPools();
-    save();
-    render();
+    if (embeddedAttachments || migrateSnapshot() !== beforeMigrations) save();
+    else saveLocalOnly();
+    if (sessionStorage.getItem(AUTH_KEY) === 'signed-in') render();
   })();
   window.addEventListener('pagehide', () => {
     if (!E || !syncDirty || !STATE_API) return;

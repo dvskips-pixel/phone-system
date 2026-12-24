@@ -44,3 +44,4 @@ logs/
 # Captured shared runtime state (contains customer data)
 backend/data/seed-state.json
 backend/data/seed-state.*.json
+backend/data/attachments/

@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const url = require('url');
 const crypto = require('crypto');
+const zlib = require('zlib');
 
 // Load Spectrum Credit Core Modules
 const { ROLES, DEFAULT_PERMS } = require('./js/data');
@@ -26,6 +27,7 @@ const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.pdf': 'application/pdf',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -36,6 +38,33 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
   '.ttf': 'font/ttf'
 };
+
+const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.json', '.svg', '.txt', '.xml']);
+
+function acceptsGzip(req) {
+  return !!req && /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+}
+
+function entityTag(stats) {
+  return `W/"${stats.size.toString(16)}-${Math.floor(stats.mtimeMs).toString(16)}"`;
+}
+
+function notModified(req, etag) {
+  const match = req && req.headers['if-none-match'];
+  return !!match && match.split(',').map(value => value.trim()).includes(etag);
+}
+
+function sendBuffer(req, res, statusCode, headers, buffer) {
+  const out = { ...headers, Vary: 'Accept-Encoding' };
+  let body = buffer;
+  if (acceptsGzip(req) && buffer.length > 1024) {
+    body = zlib.gzipSync(buffer, { level: 6 });
+    out['Content-Encoding'] = 'gzip';
+  }
+  out['Content-Length'] = body.length;
+  res.writeHead(statusCode, out);
+  res.end(req && req.method === 'HEAD' ? undefined : body);
+}
 
 // In-memory audit log for server-side events
 const serverAuditLogs = [];
@@ -59,15 +88,16 @@ function writeSharedState(state) {
 }
 
 function jsonResponse(res, statusCode, data) {
-  res.writeHead(statusCode, {
+  const req = res.req;
+  const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, ngrok-skip-browser-warning',
     'Access-Control-Allow-Private-Network': 'true',
     'Cache-Control': 'no-store'
-  });
-  res.end(JSON.stringify(data, null, 2));
+  };
+  sendBuffer(req, res, statusCode, headers, Buffer.from(JSON.stringify(data, null, 2)));
 }
 
 function parseBody(req) {
@@ -252,9 +282,34 @@ const server = http.createServer(async (req, res) => {
 
       // 10. Shared application state (read/write so every visitor sees the same data)
       if (pathname === '/api/state' && method === 'GET') {
-        const state = readSharedState();
-        if (!state) return jsonResponse(res, 404, { error: 'No shared state has been saved yet' });
-        return jsonResponse(res, 200, state);
+        let stats;
+        try {
+          stats = fs.statSync(STATE_FILE);
+        } catch (err) {
+          return jsonResponse(res, 404, { error: 'No shared state has been saved yet' });
+        }
+        const etag = entityTag(stats);
+        const headers = {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, ngrok-skip-browser-warning',
+          'Access-Control-Allow-Private-Network': 'true',
+          'Cache-Control': 'no-cache',
+          'ETag': etag
+        };
+        if (notModified(req, etag)) {
+          res.writeHead(304, headers);
+          res.end();
+          return;
+        }
+        let raw;
+        try {
+          raw = fs.readFileSync(STATE_FILE);
+        } catch (err) {
+          return jsonResponse(res, 404, { error: 'No shared state has been saved yet' });
+        }
+        return sendBuffer(req, res, 200, headers, raw);
       }
 
       if ((pathname === '/api/state' || pathname === '/api/sync/localstorage') && method === 'POST') {
@@ -265,6 +320,7 @@ const server = http.createServer(async (req, res) => {
         }
         state.updatedAt = new Date().toISOString();
         writeSharedState(state);
+        try { res.setHeader('ETag', entityTag(fs.statSync(STATE_FILE))); } catch (err) {}
         return jsonResponse(res, 200, {
           success: true,
           updatedAt: state.updatedAt,
@@ -313,16 +369,30 @@ const server = http.createServer(async (req, res) => {
 
     const ext = path.extname(filePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-
-    res.writeHead(200, {
+    const etag = entityTag(stats);
+    const cacheControl = /^\.(png|jpe?g|gif|ico|svg|pdf|woff2?|ttf)$/.test(ext) ? 'public, max-age=86400' : 'no-cache';
+    const headers = {
       'Content-Type': contentType,
-      'Content-Length': stats.size,
       'X-Content-Type-Options': 'nosniff',
-      'Cache-Control': 'no-cache'
+      'Cache-Control': cacheControl,
+      'ETag': etag
+    };
+    if (notModified(req, etag)) {
+      res.writeHead(304, headers);
+      res.end();
+      return;
+    }
+    fs.readFile(filePath, (readErr, data) => {
+      if (readErr) {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Internal Server Error');
+        return;
+      }
+      if (COMPRESSIBLE.has(ext)) return sendBuffer(req, res, 200, headers, data);
+      headers['Content-Length'] = data.length;
+      res.writeHead(200, headers);
+      res.end(req.method === 'HEAD' ? undefined : data);
     });
-
-    const stream = fs.createReadStream(filePath);
-    stream.pipe(res);
   });
 });
 
