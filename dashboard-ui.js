@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const logoUrl = new URL('assets/images/spectrum-credit-logo.svg', document.baseURI).href;
+  const logoUrl = new URL('assets/images/spectrum-credit-logo.png', document.baseURI).href;
   const style = document.createElement('link');
   style.rel = 'stylesheet';
   style.href = new URL('dashboard.css', document.baseURI).href;

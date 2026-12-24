@@ -1017,7 +1017,7 @@
     const currentPage = NAV.find(([key]) => key === ui.view || (key === 'leases' && ui.view === 'lease') || (key === 'applications' && ui.view === 'app'));
 
     $('#sidebarBrand').innerHTML = `<button class="brand" data-act="nav" data-id="overview" aria-label="Spectrum Credit overview">
-      <img class="brand-logo sidebar-logo" src="assets/images/spectrum-credit-logo.svg" alt="">
+      <img class="brand-logo sidebar-logo" src="assets/images/spectrum-credit-logo.png" alt="">
     </button>`;
 
     $('#sidebarSearch').innerHTML = `<div class="search-box" role="search">
@@ -1076,7 +1076,7 @@
       $('#loginScreen').innerHTML = `<section class="forgot-screen">
         <section class="login-brand-panel" aria-label="Spectrum Credit">
           <div class="login-brand-copy">
-            <div class="login-brand-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.svg" alt=""></div>
+            <div class="login-brand-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.png" alt=""></div>
             <h1>Your lease operations, in one place.</h1>
             <p>Manage phone-finance applications, active leases, repayments and collections.</p>
           </div>
@@ -1097,14 +1097,14 @@
     const magicLinkLogin = ui.loginMethod === 'magic';
     $('#loginScreen').innerHTML = `<section class="login-brand-panel" aria-label="Spectrum Credit">
       <div class="login-brand-copy">
-        <div class="login-brand-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.svg" alt=""></div>
+        <div class="login-brand-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.png" alt=""></div>
         <h1>Your lease operations, in one place.</h1>
         <p>Manage phone-finance applications, active leases, repayments and collections.</p>
       </div>
     </section>
     <section class="login-form-panel">
       <form class="login-form" id="loginForm">
-        <div class="login-mini-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.svg" alt=""></div>
+        <div class="login-mini-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.png" alt=""></div>
         <h2>Welcome Back</h2>
         <p class="login-subtitle">Please sign in to your account</p>
         <div class="login-methods" role="group" aria-label="Choose a sign-in method">
