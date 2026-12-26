@@ -724,7 +724,7 @@
   const TONE = {
     ok: ['Paid', 'Active', 'Approved', 'Activated', 'Success', 'Verified', 'Customer-Owned', 'Closed', 'Processed', 'Sent', 'Matched', 'Pass', 'Resolved', 'Issued', 'Fully Paid', 'Signed', 'Deposit Received'],
     warn: ['Due', 'Grace Period', 'Pending', 'Partially Paid', 'Under Review', 'Submitted', 'Deposit Pending', 'Agreement Pending', 'Reserved', 'Ready for Handover', 'Promised', 'Open', 'Retry queued', 'Pending approval', 'Refer', 'Quarantined', 'More Information Required', 'Settlement Pending', 'Ownership Transfer Pending', 'Pending Activation', 'Received', 'Escalated', 'On Hold', 'Awaiting', 'Awaiting signatures'],
-    bad: ['Overdue', 'Rejected', 'Failed', 'Collections', 'Disputed', 'Terminated', 'Cancelled', 'Expired', 'Unmatched', 'Declined', 'Reversed', 'Initiation Failed', 'Needs review', 'Switched Off'],
+    bad: ['Overdue', 'Rejected', 'Failed', 'Collections', 'Disputed', 'Terminated', 'Cancelled', 'Expired', 'Unmatched', 'Declined', 'Reversed', 'Initiation Failed', 'Needs review', 'Switched Off', 'Payment Missed'],
     info: ['Draft', 'Duplicate', 'Suppressed', 'Inactive', 'Superseded', 'Locked']
   };
 
@@ -732,6 +732,7 @@
     const t = Object.keys(TONE).find(k => TONE[k].includes(s)) || '';
     return `<span class="chip ${t}">${esc(s)}</span>`;
   };
+  window.SpectrumChip = chip;
   const $m = c => money(c);
   const custName = id => {
     try {
@@ -779,6 +780,37 @@
   }
 
   /* ---------- dialog forms ---------- */
+  function formatAmountValue(value) {
+    const clean = String(value ?? '').replace(/,/g, '').replace(/[^\d.]/g, '');
+    if (!clean) return '';
+    const decimalAt = clean.indexOf('.');
+    const whole = decimalAt < 0 ? clean : clean.slice(0, decimalAt);
+    const fraction = decimalAt < 0 ? '' : clean.slice(decimalAt + 1).replace(/\./g, '').slice(0, 2);
+    const grouped = (whole || '0').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return decimalAt < 0 ? grouped : `${grouped}.${fraction}`;
+  }
+
+  function formatAmountField(input) {
+    const original = input.value;
+    const caret = input.selectionStart ?? original.length;
+    const before = original.slice(0, caret).replace(/,/g, '');
+    const digitsBefore = (before.match(/\d/g) || []).length;
+    const hadDecimalBefore = before.includes('.');
+    const fractionBefore = hadDecimalBefore ? before.slice(before.indexOf('.') + 1).replace(/\D/g, '').length : 0;
+    const formatted = formatAmountValue(original);
+    input.value = formatted;
+    let nextCaret = 0;
+    let seenDigits = 0;
+    while (nextCaret < formatted.length && seenDigits < digitsBefore) {
+      if (/\d/.test(formatted[nextCaret])) seenDigits++;
+      nextCaret++;
+    }
+    if (hadDecimalBefore && formatted.includes('.')) {
+      nextCaret = formatted.indexOf('.') + 1 + Math.min(fractionBefore, formatted.slice(formatted.indexOf('.') + 1).length);
+    }
+    input.setSelectionRange(nextCaret, nextCaret);
+  }
+
   function openForm({ title, intro, fields, submit = 'Save', onSubmit, grid = false, sectionTitle = '', staffForm = false, registerForm = false }) {
     const d = $('#dlg');
     d.classList.toggle('wide', grid);
@@ -800,12 +832,15 @@
       } else if (x.t === 'textarea') {
         inp = `<textarea id="${id}" placeholder="${esc(x.p || '')}">${esc(x.v || '')}</textarea>`;
       } else {
-        inp = `<input id="${id}" type="${x.t || 'text'}" value="${esc(x.v ?? '')}" placeholder="${esc(x.p || '')}" ${x.step ? `step="${x.step}"` : ''}>`;
+        const value = x.money ? formatAmountValue(x.v) : x.v ?? '';
+        inp = `<input id="${id}" type="${x.money ? 'text' : x.t || 'text'}" ${x.money ? 'inputmode="decimal" data-money="true"' : ''} value="${esc(value)}" placeholder="${esc(x.p || '')}" ${x.step && !x.money ? `step="${x.step}"` : ''}>`;
       }
-      return `<div class="fld"><label for="${id}">${x.l}</label>${inp}${x.h ? `<div class="h">${x.h}</div>` : ''}</div>`;
+      const conditionalHidden = x.when && !x.when.values.includes(fields.find(field => field.n === x.when.field)?.v || '');
+      return `<div class="fld"${x.when ? ` data-conditional-field="${x.n}"${conditionalHidden ? ' hidden' : ''}` : ''}><label for="${id}">${x.l}</label>${inp}${x.h ? `<div class="h">${x.h}</div>` : ''}</div>`;
     }).join('');
 
     d.innerHTML = `<form method="dialog" ${grid ? 'class="form-grid"' : ''}><h2>${title}</h2>${intro ? `<p class="muted small">${intro}</p>` : ''}${sectionTitle ? `<div class="form-section-title">${sectionTitle}</div>` : ''}<div id="ferr"></div>${f}<div class="row" style="justify-content:flex-end;margin-top:6px"><button type="button" class="btn" id="fcancel">Cancel</button><button type="submit" class="btn primary">${submit}</button></div></form>`;
+    d.querySelectorAll('input[data-money]').forEach(input => input.addEventListener('input', () => formatAmountField(input)));
     const previewUrls = new Map();
     fields.filter(x => x.t === 'file').forEach(x => {
       const input = d.querySelector(`#f_${x.n}`);
@@ -866,7 +901,7 @@
         const file = input.files?.[0];
         if (!file) return;
         try {
-          target.value = await file.text();
+          target.value = await readImportFile(file);
           d.querySelector('#ferr').replaceChildren();
           target.dispatchEvent(new Event('input', { bubbles: true }));
         } catch (e) {
@@ -899,6 +934,22 @@
       idType?.addEventListener('change', updateIdentityFields);
       updateIdentityFields();
     }
+    const conditionalFields = fields.filter(field => field.when);
+    if (conditionalFields.length) {
+      const updateConditionalFields = () => conditionalFields.forEach(field => {
+        const controller = d.querySelector(`#f_${field.when.field}`);
+        const wrapper = d.querySelector(`[data-conditional-field="${field.n}"]`);
+        const visible = field.when.values.includes(controller?.value || '');
+        if (wrapper) wrapper.hidden = !visible;
+        if (!visible) {
+          const input = d.querySelector(`#f_${field.n}`);
+          if (input) input.value = '';
+        }
+      });
+      const controllers = [...new Set(conditionalFields.map(field => field.when.field))];
+      controllers.forEach(name => d.querySelector(`#f_${name}`)?.addEventListener('change', updateConditionalFields));
+      updateConditionalFields();
+    }
     d.querySelector('#fcancel').onclick = () => d.close();
     d.querySelector('form').onsubmit = async ev => {
       ev.preventDefault();
@@ -908,7 +959,7 @@
       fields.forEach(x => {
         const el = d.querySelector('#f_' + x.n);
         if (x.t === 'section' || x.t === 'notice' || x.t === 'fileText') return;
-        v[x.n] = x.t === 'checkbox' ? el.checked : x.t === 'file' ? el.files[0] || null : el.value;
+        v[x.n] = x.t === 'checkbox' ? el.checked : x.t === 'file' ? el.files[0] || null : x.money ? el.value.replace(/,/g, '') : el.value;
       });
       try {
         const msg = await onSubmit(v);
@@ -979,13 +1030,223 @@
     d.showModal();
   }
 
+  function pdfBytesToText(bytes) {
+    let out = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      out += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return out;
+  }
+
+  async function inflatePdfBytes(bytes) {
+    if (typeof DecompressionStream !== 'function') return null;
+    for (const format of ['deflate', 'deflate-raw']) {
+      try {
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(format));
+        const buffer = await new Response(stream).arrayBuffer();
+        return new Uint8Array(buffer);
+      } catch (e) { /* try the next deflate wrapper */ }
+    }
+    return null;
+  }
+
+  function pdfLiteralString(source, start) {
+    let i = start + 1, depth = 1, out = '';
+    while (i < source.length && depth > 0) {
+      const ch = source[i++];
+      if (ch === '\\') {
+        const next = source[i++];
+        if (next === 'n') out += '\n';
+        else if (next === 'r') out += '\r';
+        else if (next === 't') out += '\t';
+        else if (next === 'b') out += '\b';
+        else if (next === 'f') out += '\f';
+        else if (next === '\r') { if (source[i] === '\n') i++; }
+        else if (next === '\n') { /* line continuation */ }
+        else if (next !== undefined && /[0-7]/.test(next)) {
+          let oct = next;
+          while (oct.length < 3 && i < source.length && /[0-7]/.test(source[i])) oct += source[i++];
+          out += String.fromCharCode(parseInt(oct, 8));
+        } else if (next !== undefined) out += next;
+      } else if (ch === '(') { depth++; out += ch; }
+      else if (ch === ')') { depth--; if (depth > 0) out += ch; }
+      else out += ch;
+    }
+    return { value: out, next: i };
+  }
+
+  function pdfHexString(hex) {
+    const cleaned = String(hex || '').replace(/[^0-9a-fA-F]/g, '');
+    const padded = cleaned.length % 2 ? cleaned + '0' : cleaned;
+    let out = '';
+    for (let i = 0; i < padded.length; i += 2) out += String.fromCharCode(parseInt(padded.slice(i, i + 2), 16));
+    return out;
+  }
+
+  function extractTextFromPdfStream(content) {
+    const out = [];
+    let line = '', gap = false, lastY = null;
+    const flush = () => { const text = line.replace(/\s+/g, ' ').trim(); if (text) out.push(text); line = ''; gap = false; };
+    const append = value => {
+      const cleaned = String(value || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').replace(/\r/g, '');
+      if (!cleaned) return;
+      cleaned.split('\n').forEach((part, index) => {
+        if (index > 0) flush();
+        if (!part) return;
+        if (gap && line && !/\s$/.test(line) && !/^\s/.test(part)) line += ' ';
+        line += part;
+        gap = false;
+      });
+    };
+    const operands = [];
+    let i = 0;
+    while (i < content.length) {
+      const ch = content[i];
+      if (ch === '%') { while (i < content.length && content[i] !== '\n' && content[i] !== '\r') i++; continue; }
+      if (/\s/.test(ch)) { i++; continue; }
+      if (ch === '(') {
+        const parsed = pdfLiteralString(content, i);
+        operands.push({ type: 'string', value: parsed.value });
+        i = parsed.next;
+        continue;
+      }
+      if (ch === '<' && content[i + 1] !== '<') {
+        const end = content.indexOf('>', i + 1);
+        if (end < 0) break;
+        operands.push({ type: 'string', value: pdfHexString(content.slice(i + 1, end)) });
+        i = end + 1;
+        continue;
+      }
+      if (ch === '<' && content[i + 1] === '<') { i += 2; continue; }
+      if (ch === '>' && content[i + 1] === '>') { i += 2; continue; }
+      if (ch === '[') {
+        i++;
+        let arr = '', lastGap = false;
+        while (i < content.length && content[i] !== ']') {
+          const c = content[i];
+          if (c === '(') {
+            const parsed = pdfLiteralString(content, i);
+            if (lastGap && arr && !/\s$/.test(arr)) arr += ' ';
+            arr += parsed.value;
+            lastGap = false;
+            i = parsed.next;
+          } else if (c === '<' && content[i + 1] !== '<') {
+            const end = content.indexOf('>', i + 1);
+            if (end < 0) { i = content.length; break; }
+            if (lastGap && arr && !/\s$/.test(arr)) arr += ' ';
+            arr += pdfHexString(content.slice(i + 1, end));
+            lastGap = false;
+            i = end + 1;
+          } else if (/\s/.test(c)) { i++; }
+          else {
+            const start = i;
+            while (i < content.length && !/[\s\[\]<>()\/%]/.test(content[i])) i++;
+            if (i === start) { i++; continue; }
+            const number = Number(content.slice(start, i));
+            if (Number.isFinite(number) && number < -180) lastGap = true;
+          }
+        }
+        if (i < content.length && content[i] === ']') i++;
+        operands.push({ type: 'string', value: arr });
+        continue;
+      }
+      if (ch === '/') {
+        i++;
+        while (i < content.length && !/[\s\[\]<>()\/%]/.test(content[i])) i++;
+        operands.push({ type: 'name' });
+        continue;
+      }
+      const start = i;
+      while (i < content.length && !/[\s\[\]<>()\/%]/.test(content[i])) i++;
+      if (i === start) { i++; continue; }
+      const token = content.slice(start, i);
+      if (/^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(token)) { operands.push({ type: 'number', value: Number(token) }); continue; }
+      if (token === 'Tj' || token === 'TJ') {
+        append(operands.filter(x => x.type === 'string').map(x => x.value).join(''));
+      } else if (token === "'" || token === '"') {
+        flush();
+        append(operands.filter(x => x.type === 'string').map(x => x.value).join(''));
+      } else if (token === 'Td' || token === 'TD') {
+        const nums = operands.filter(x => x.type === 'number').map(x => x.value);
+        const ty = nums[nums.length - 1] || 0;
+        const tx = nums[nums.length - 2] || 0;
+        if (ty !== 0) flush();
+        else if (line && tx !== 0) gap = true;
+      } else if (token === 'T*') {
+        flush();
+      } else if (token === 'Tm') {
+        const nums = operands.filter(x => x.type === 'number').map(x => x.value);
+        const y = nums.length >= 6 ? nums[5] : null;
+        if (lastY !== null && y !== null && Math.abs(y - lastY) > 1) flush();
+        else if (line) gap = true;
+        if (y !== null) lastY = y;
+      } else if (token === 'ET' || token === 'BT') {
+        // Keep text from separate text objects on the same baseline together.
+      }
+      operands.length = 0;
+    }
+    flush();
+    return out.join('\n');
+  }
+
+  async function extractPdfText(arrayBuffer) {
+    const bytes = new Uint8Array(arrayBuffer);
+    const raw = pdfBytesToText(bytes);
+    const pages = [];
+    let from = 0;
+    while (true) {
+      const sIdx = raw.indexOf('stream', from);
+      if (sIdx < 0) break;
+      if (sIdx >= 3 && raw.slice(sIdx - 3, sIdx) === 'end') { from = sIdx + 6; continue; }
+      const dictStart = raw.lastIndexOf('<<', sIdx);
+      const dict = dictStart >= 0 ? raw.slice(dictStart, sIdx) : '';
+      let dataStart = sIdx + 6;
+      if (raw[dataStart] === '\r') dataStart++;
+      if (raw[dataStart] === '\n') dataStart++;
+      const lenMatch = /\/Length\s+(\d+)/.exec(dict);
+      let dataEnd = -1;
+      if (lenMatch) {
+        const end = dataStart + Number(lenMatch[1]);
+        if (/^\s*endstream/.test(raw.slice(end, end + 20))) dataEnd = end;
+      }
+      if (dataEnd < 0) {
+        dataEnd = raw.indexOf('endstream', dataStart);
+        if (dataEnd < 0) break;
+        while (dataEnd > dataStart && /[\r\n]/.test(raw[dataEnd - 1])) dataEnd--;
+      }
+      const data = bytes.subarray(dataStart, dataEnd);
+      let content = null;
+      if (/\/FlateDecode/.test(dict)) {
+        const inflated = await inflatePdfBytes(data);
+        if (inflated) content = pdfBytesToText(inflated);
+      } else if (!/\/Filter/.test(dict)) {
+        content = pdfBytesToText(data);
+      }
+      if (content && /(?:BT|\bTj\b|\bTJ\b)/.test(content)) {
+        const text = extractTextFromPdfStream(content);
+        if (text.trim()) pages.push(text);
+      }
+      from = dataEnd + 9;
+    }
+    const output = pages.join('\n').trim();
+    if (!output) throw new Error('No readable text was found in that PDF. Use a text-based PDF or paste the rows instead.');
+    return output;
+  }
+
+  async function readImportFile(file) {
+    if (/\.pdf$/i.test(file.name || '') || /application\/pdf/i.test(file.type || '')) {
+      return extractPdfText(await file.arrayBuffer());
+    }
+    return file.text();
+  }
+
   function parsePhoneImport(text, defaultProductId, defaultCondition = 'New') {
     const rawLines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
     const lines = rawLines.map((raw, index) => ({ line: index + 1, text: raw.trim() }))
       .filter(item => item.text && !item.text.startsWith('#'));
     if (!lines.length) return { entries: [], errors: ['Add at least one phone row to import.'] };
     const sample = lines[0].text;
-    const delimiter = sample.includes('\t') ? '\t' : sample.includes(';') && !sample.includes(',') ? ';' : sample.includes(',') ? ',' : null;
+    const delimiter = sample.includes('\t') ? '\t' : sample.includes(';') && !sample.includes(',') ? ';' : sample.includes(',') ? ',' : sample.includes('|') ? '|' : null;
     const splitLine = line => {
       if (!delimiter) return [line.trim()];
       const out = [];
@@ -1005,12 +1266,24 @@
     };
     const rows = lines.map(item => ({ line: item.line, cells: splitLine(item.text) }));
     const norm = value => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const productAliases = p => [p.id, p.code, `${p.brand} ${p.model} ${p.storage}`, `${p.brand} ${p.model}`, `${p.model} ${p.storage}`, p.model].map(norm).filter(Boolean);
     const productMatch = value => {
       const v = norm(value);
       if (!v) return null;
-      return E.s.products.find(p => norm(p.id) === v || norm(p.code) === v ||
-        norm(`${p.brand} ${p.model} ${p.storage}`) === v || norm(`${p.brand} ${p.model}`) === v ||
-        norm(`${p.model} ${p.storage}`) === v || norm(p.model) === v) || null;
+      return E.s.products.find(p => productAliases(p).includes(v)) || null;
+    };
+    const productMatchLoose = value => {
+      const direct = productMatch(value);
+      if (direct) return direct;
+      const v = norm(value);
+      if (!v) return null;
+      let best = null, bestLen = 0;
+      E.s.products.forEach(p => {
+        productAliases(p).forEach(alias => {
+          if (alias.length > bestLen && (` ${v} `).includes(` ${alias} `)) { best = p; bestLen = alias.length; }
+        });
+      });
+      return best;
     };
     const conditionMap = { new: 'New', 'brand new': 'New', sealed: 'New', refurbished: 'Refurbished', refurb: 'Refurbished', used: 'Refurbished', 'pre-owned': 'Refurbished', preowned: 'Refurbished', returned: 'Returned' };
     const conditionValue = value => {
@@ -1019,18 +1292,48 @@
       return conditionMap[v] || String(value).trim();
     };
     const conditionLike = value => Object.prototype.hasOwnProperty.call(conditionMap, norm(value));
+    const escapeRegExp = value => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const conditionPattern = new RegExp(`(?:^|\\s)(${Object.keys(conditionMap).sort((a, b) => b.length - a.length).map(escapeRegExp).join('|')})(?=\\s|$)`, 'i');
+    const extractCondition = text => {
+      const m = conditionPattern.exec(text);
+      if (!m) return { rest: String(text || '').trim(), condition: '' };
+      const rest = (text.slice(0, m.index) + ' ' + text.slice(m.index + m[0].length)).replace(/\s+/g, ' ').trim();
+      return { rest, condition: conditionMap[norm(m[1])] || '' };
+    };
+    const parseSpacedRow = raw => {
+      const text = String(raw || '').replace(/\|/g, ' ').replace(/\s+/g, ' ').trim();
+      const im = /(^|[^0-9])((?:\d[ -]?){14}\d)(?![0-9])/.exec(text);
+      if (!im) return null;
+      const imei = im[2].replace(/[\s-]/g, '');
+      const before = text.slice(0, im.index).trim()
+        .replace(/^(?:\d+[.)]?\s*)+/, '')
+        .replace(/^(?:imei|serial(?:\s*(?:no\.?|number))?)\s*[:\-]?\s*/i, '')
+        .trim();
+      const after = text.slice(im.index + im[0].length).trim().replace(/^[:\-|]\s*/, '');
+      let modelCell = [before, after].filter(Boolean).join(' ')
+        .replace(/^(?:model|product|phone|device)\s*[:\-]\s*/i, '')
+        .replace(/\b(?:in\s+stock|in-stock|available)\b/ig, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const extracted = extractCondition(modelCell);
+      return { imei, modelCell: extracted.rest, condCell: extracted.condition };
+    };
     const headerAliases = {
       imei: ['imei', 'imeinumber', 'imei number', 'serial', 'serialno', 'serialnumber', 'serial number'],
       model: ['model', 'product', 'phone', 'device', 'modelname', 'model name', 'productcode', 'product code', 'code'],
       condition: ['condition', 'devicecondition', 'device condition', 'state']
     };
     const headerIndex = (cells, key) => cells.findIndex(cell => headerAliases[key].includes(norm(cell)));
+    const hasHeaderWord = (text, key) => headerAliases[key].some(alias => (` ${text} `).includes(` ${alias} `));
     let imeiIdx = 0, modelIdx = -1, condIdx = -1, start = 0;
     const headerImei = headerIndex(rows[0].cells, 'imei');
+    const firstRowText = norm(rows[0].cells.join(' '));
     if (headerImei >= 0) {
       imeiIdx = headerImei;
       modelIdx = headerIndex(rows[0].cells, 'model');
       condIdx = headerIndex(rows[0].cells, 'condition');
+      start = 1;
+    } else if (rows[0].cells.length === 1 && hasHeaderWord(firstRowText, 'imei') && hasHeaderWord(firstRowText, 'model')) {
       start = 1;
     } else if (rows[0].cells.length > 1) {
       modelIdx = 1;
@@ -1039,17 +1342,31 @@
     const entries = [], errors = [];
     for (let i = start; i < rows.length; i++) {
       const { line, cells } = rows[i];
-      const imei = String(cells[imeiIdx] || '').trim().replace(/^['"]/, '').replace(/[\s-]/g, '').replace(/\.0+$/, '');
-      let modelCell = modelIdx >= 0 ? String(cells[modelIdx] || '').trim() : '';
-      let condCell = condIdx >= 0 ? String(cells[condIdx] || '').trim() : '';
+      let imei, modelCell, condCell;
+      if (cells.length === 1) {
+        const spaced = parseSpacedRow(cells[0]);
+        if (spaced) {
+          imei = spaced.imei;
+          modelCell = spaced.modelCell;
+          condCell = spaced.condCell;
+        } else {
+          imei = String(cells[0] || '').trim().replace(/^['"]/, '').replace(/[\s-]/g, '').replace(/\.0+$/, '');
+          modelCell = '';
+          condCell = '';
+        }
+      } else {
+        imei = String(cells[imeiIdx] || '').trim().replace(/^['"]/, '').replace(/[\s-]/g, '').replace(/\.0+$/, '');
+        modelCell = modelIdx >= 0 ? String(cells[modelIdx] || '').trim() : '';
+        condCell = condIdx >= 0 ? String(cells[condIdx] || '').trim() : '';
+      }
       if (!imei) { errors.push(`Line ${line}: IMEI is missing.`); continue; }
-      if (modelCell && !productMatch(modelCell) && !condCell && conditionLike(modelCell)) {
+      if (modelCell && !productMatchLoose(modelCell) && !condCell && conditionLike(modelCell)) {
         condCell = modelCell;
         modelCell = '';
       }
       let productId = defaultProductId || '';
       if (modelCell) {
-        const product = productMatch(modelCell);
+        const product = productMatchLoose(modelCell);
         if (!product) { errors.push(`Line ${line}: Unknown model "${modelCell}". Use a model name or product code from Catalogue.`); continue; }
         productId = product.id;
       }
@@ -1113,34 +1430,17 @@
     const initials = displayName.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join('').toUpperCase();
     const currentPage = NAV.find(([key]) => key === ui.view || (key === 'leases' && ui.view === 'lease') || (key === 'applications' && ui.view === 'app'));
 
-    $('#sidebarBrand').innerHTML = `<button class="brand" data-act="nav" data-id="overview" aria-label="Spectrum Credit overview">
-      <img class="brand-logo sidebar-logo" src="assets/images/spectrum-credit-logo.png" alt="">
-    </button>`;
-
-    $('#sidebarSearch').innerHTML = `<div class="search-box" role="search">
-      ${svg('<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/>')}
-      <input id="q" type="search" placeholder="Search applications, leases, customers, IMEI" autocomplete="off" aria-label="Search">
-      <div id="sres" class="sres"></div>
-    </div>`;
-
-    $('#topbar').innerHTML = `<div class="breadcrumb"><span>${esc(currentPage?.[1] || 'Workspace')}</span><span class="breadcrumb-divider">·</span><span>Spectrum Credit Limited</span></div>
-    <div class="top-actions">
-      <div class="theme-switch" role="group" aria-label="Color theme">
-        <button type="button" data-act="theme" data-theme="light" aria-label="Use light theme" title="Light theme">${svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/>')}</button>
-        <button type="button" data-act="theme" data-theme="dark" aria-label="Use dark theme" title="Dark theme">${svg('<path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/>')}</button>
-      </div>
-      <div class="clock-chip" aria-label="Current time in Nairobi">
-        <span>Now</span><b id="currentTime"></b>
-      </div>
-      <label class="role-chip">
-        <span class="user-icon">${svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>')}</span>
-        <select data-act="role" aria-label="Acting as">
-          ${ROLES.map(r => `<option ${r === E.role ? 'selected' : ''}>${r}</option>`).join('')}
-        </select>
-      </label>
-      <div class="header-profile"><span class="header-avatar" aria-hidden="true">${esc(initials)}</span><span class="header-profile-copy"><b>${esc(displayName)}</b><small>${esc(E.role)}</small></span></div>
-      <button type="button" class="sign-out-button" data-act="signOut">Sign out</button>
-    </div>`;
+    const components = window.SpectrumComponents;
+    window.SpectrumReact.renderComponent('sidebarBrand', components.Brand, {});
+    window.SpectrumReact.renderComponent('sidebarSearch', components.SearchBox, {});
+    window.SpectrumReact.renderComponent('topbar', components.Topbar, {
+      currentPage: currentPage?.[1] || 'Workspace',
+      roles: ROLES,
+      role: E.role,
+      theme: document.documentElement.dataset.theme || 'light',
+      initials,
+      displayName
+    });
 
     applyTheme(document.documentElement.dataset.theme || 'light');
 
@@ -1151,73 +1451,25 @@
       collections: [c.collections, 'blue']
     };
 
-    $('#nav').innerHTML =
-      NAV.filter(([k]) => (E.role !== 'Inventory Officer' || !['applications', 'leases', 'payments', 'collections'].includes(k)) && (k !== 'staff' || ['Super Admin', 'Senior Approver'].includes(E.role)) && (!['systemConfig', 'roles', 'audit'].includes(k) || E.role === 'Super Admin') && (E.role !== 'Customer' || CUSTOMER_VIEWS.includes(k)))
-        .map(([k, l]) => {
-          const on = ui.view === k || (k === 'leases' && ui.view === 'lease') || (k === 'applications' && ui.view === 'app');
-          const n = cnt[k];
-          return `<button class="nav-item ${on ? 'selected' : ''}" data-act="nav" data-id="${k}" ${on ? 'aria-current="page"' : ''}>
-            <span class="nav-icon">${svg(IC[k])}</span>
-            <span>${l}</span>
-            ${n ? `<span class="count ${n[1]}" aria-label="${n[0]} ${l.toLowerCase()}">${n[0]}</span>` : ''}
-          </button>`;
-        })
-        .join('') +
-      (E.role === 'Sales Agent' ? `<button class="nav-item new-application" data-act="newApp"><span class="plus">+</span><span>New application</span></button>` : '');
-
-    $('#sidebarUser').innerHTML = `<span class="sidebar-user-avatar" aria-hidden="true">${esc(initials)}</span><span class="sidebar-user-copy"><b>${esc(displayName)}</b><small>${esc(E.role)}</small></span>`;
+    const navItems = NAV.filter(([k]) => (E.role !== 'Inventory Officer' || !['applications', 'leases', 'payments', 'collections'].includes(k)) && (k !== 'staff' || ['Super Admin', 'Senior Approver'].includes(E.role)) && (!['systemConfig', 'roles', 'audit'].includes(k) || E.role === 'Super Admin') && (E.role !== 'Customer' || CUSTOMER_VIEWS.includes(k)))
+      .map(([key, label]) => {
+        const selected = ui.view === key || (key === 'leases' && ui.view === 'lease') || (key === 'applications' && ui.view === 'app');
+        const [value, color] = cnt[key] || [];
+        return { key, label, selected, icon: IC[key], count: cnt[key] ? { value, color } : null };
+      });
+    window.SpectrumReact.renderComponent('nav', components.Navigation, { items: navItems, role: E.role });
+    window.SpectrumReact.renderComponent('sidebarUser', components.SidebarUser, { initials, displayName, role: E.role });
   }
 
   function renderLogin() {
-    if (ui.authView === 'forgot') {
-      $('#loginScreen').innerHTML = `<section class="forgot-screen">
-        <section class="login-brand-panel" aria-label="Spectrum Credit">
-          <div class="login-brand-copy">
-            <div class="login-brand-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.png" alt=""></div>
-            <h1>Your lease operations, in one place.</h1>
-            <p>Manage phone-finance applications, active leases, repayments and collections.</p>
-          </div>
-        </section>
-        <section class="forgot-panel"><form class="forgot-form" id="forgotForm">
-          <h1>Reset Password</h1>
-          <p class="forgot-subtitle">Enter your email address to receive a reset link.</p>
-          <label class="forgot-field"><span>Email Address <b aria-hidden="true">*</b></span><input id="resetEmail" type="email" placeholder="you@example.com" autocomplete="email" value="${esc(ui.resetEmail)}" required></label>
-          ${ui.resetNotice ? `<p class="forgot-notice" role="status">${esc(ui.resetNotice)}</p>` : ''}
-          <button class="forgot-submit" type="submit">Send Reset Link</button>
-          <button class="forgot-back" type="button" data-login-act="backToSignIn">Back to Sign In</button>
-        </form></section>
-      </section>`;
-      return;
-    }
-    const mobileLogin = ui.loginMethod === 'mobile';
-    const emailOtpLogin = ui.loginMethod === 'email';
-    const magicLinkLogin = ui.loginMethod === 'magic';
-    $('#loginScreen').innerHTML = `<section class="login-brand-panel" aria-label="Spectrum Credit">
-      <div class="login-brand-copy">
-        <div class="login-brand-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.png" alt=""></div>
-        <h1>Your lease operations, in one place.</h1>
-        <p>Manage phone-finance applications, active leases, repayments and collections.</p>
-      </div>
-    </section>
-    <section class="login-form-panel">
-      <form class="login-form" id="loginForm">
-        <div class="login-mini-logo" aria-label="Spectrum Credit Limited"><img class="brand-logo" src="assets/images/spectrum-credit-logo.png" alt=""></div>
-        <h2>Welcome Back</h2>
-        <p class="login-subtitle">Please sign in to your account</p>
-        <div class="login-methods" role="group" aria-label="Choose a sign-in method">
-          <button type="button" class="login-method ${ui.loginMethod === 'password' ? 'active' : ''}" data-login-method="password" aria-pressed="${ui.loginMethod === 'password'}">${svg('<circle cx="18" cy="6" r="3"/><path d="m16 8-9 9v3H4v-3l9-9m-5 5 2 2"/>')}<span>Password</span></button>
-          <button type="button" class="login-method ${ui.loginMethod === 'mobile' ? 'active' : ''}" data-login-method="mobile" aria-pressed="${ui.loginMethod === 'mobile'}">${svg('<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>')}<span>Mobile OTP</span></button>
-          <button type="button" class="login-method ${ui.loginMethod === 'email' ? 'active' : ''}" data-login-method="email" aria-pressed="${ui.loginMethod === 'email'}">${svg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>')}<span>Email OTP</span></button>
-          <button type="button" class="login-method ${ui.loginMethod === 'magic' ? 'active' : ''}" data-login-method="magic" aria-pressed="${ui.loginMethod === 'magic'}">${svg('<path d="M10 13a5 5 0 0 0 7.1 0l3-3A5 5 0 0 0 13 2.9l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.1 0l-3 3A5 5 0 0 0 11 21.1l1.7-1.7"/>')}<span>Magic Link</span></button>
-        </div>
-        <p class="login-method-note" id="loginMethodNote" aria-live="polite">${mobileLogin ? 'Enter the mobile number linked to your account.' : emailOtpLogin || magicLinkLogin ? 'Enter the email address linked to your account.' : ui.loginMethod === 'password' ? '' : 'This sign-in method is not connected yet. Choose Password to sign in.'}</p>
-        ${mobileLogin ? `<label class="login-field"><span>Mobile Number <b aria-hidden="true">*</b></span><input id="loginPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+254 700 000 000" value="${esc(ui.loginPhone)}" required><small class="login-field-hint">We'll send a 6-digit verification code via SMS.</small></label>` : emailOtpLogin || magicLinkLogin ? `<label class="login-field"><span>Email Address <b aria-hidden="true">*</b></span><input id="loginEmail" type="email" placeholder="you@example.com" autocomplete="email" value="${esc(ui.loginEmail)}" required><small class="login-field-hint">${magicLinkLogin ? "We'll email you a secure, one-click sign-in link — no password needed." : 'A one-time code will be emailed to this address.'}</small></label>` : `<label class="login-field"><span>Email Address <b aria-hidden="true">*</b></span><input id="loginEmail" type="email" placeholder="you@example.com" autocomplete="username" required></label>
-        <label class="login-field"><span class="login-password-label"><span>Password <b aria-hidden="true">*</b></span><button type="button" class="login-inline-link" data-login-act="forgot">Forgot password?</button></span><span class="login-password-wrap"><input id="loginPassword" type="password" placeholder="Enter your password" autocomplete="current-password" required><button class="login-password-toggle" type="button" data-login-act="togglePassword" aria-label="Show password">${svg('<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="3"/>')}</button></span></label>`}
-        <p class="login-error" id="loginError" role="alert"></p>
-        <button class="login-submit" type="submit">${magicLinkLogin ? 'Send magic link' : emailOtpLogin ? 'Send email OTP' : mobileLogin ? 'Send OTP' : 'Sign In'}</button>
-        <p class="login-help">Need help? Contact your system administrator or IT support desk.</p>
-      </form>
-    </section>`;
+    window.SpectrumReact.renderComponent('loginScreen', window.SpectrumComponents.Login, {
+      authView: ui.authView,
+      loginMethod: ui.loginMethod,
+      resetEmail: ui.resetEmail,
+      resetNotice: ui.resetNotice,
+      loginPhone: ui.loginPhone,
+      loginEmail: ui.loginEmail
+    });
   }
 
   function searchAll(q) {
@@ -1286,7 +1538,12 @@
       systemConfig: vSystemConfig,
     };
     clearAttachmentPreviews();
-    $('#view').innerHTML = (views[v] || views.overview)();
+    const screen = (views[v] || views.overview)();
+    if (screen?.__reactComponent) {
+      window.SpectrumReact.renderComponent('view', window.SpectrumComponents[screen.__reactComponent], screen.props);
+    } else {
+      window.SpectrumReact.renderMarkup('view', screen);
+    }
     loadAttachmentPreviews();
   }
 
@@ -1416,7 +1673,7 @@
       'Compliance Officer': dAudit
     }[role];
     const r = fn();
-    return typeof r === 'string' ? r : dashHtml(r);
+    return typeof r === 'string' ? r : { __reactComponent: 'OverviewDashboard', props: { data: r } };
   }
 
   const A_ = st => E.s.apps.filter(a => st.includes(a.status));
@@ -1428,14 +1685,15 @@
       old = E.s.leases.filter(L => E.pricing(L.terms.pricingId).status !== 'Active');
     const noPrice = E.s.products.filter(p => !act.some(x => x.productId === p.id));
     const canPower = E.can('device.switchOff');
-    const overdueLeases = E.s.leases.filter(L => !L.closed && !L.terminated && L.activationDate && E.overdueInstallments(L).length);
+    const missedLeases = E.s.leases.filter(L => !L.closed && !L.terminated && L.activationDate && E.missedInstallments(L).length);
     const switchedOff = E.s.devices.filter(d => d.power && d.power.off);
-    const missedHtml = overdueLeases.length
-      ? '<div class="scroll"><table class="t"><thead><tr><th>Customer / lease</th><th>IMEI</th><th class="r">Overdue</th><th>Phone</th><th></th></tr></thead><tbody>' +
-        overdueLeases.map(L => {
-          const od = E.overdueInstallments(L);
+    const missedHtml = missedLeases.length
+      ? '<div class="scroll"><table class="t"><thead><tr><th>Customer / lease</th><th>IMEI</th><th class="r">Unpaid</th><th>Status</th><th>Phone</th><th></th></tr></thead><tbody>' +
+        missedLeases.map(L => {
+          const od = E.missedInstallments(L);
           const amt = od.reduce((s, i) => s + E.instOutstanding(L, i), 0);
           const days = Math.max(...od.map(i => E.instState(L, i).daysPast));
+          const instStatus = od.map(i => E.instState(L, i).status).find(s => s === 'Overdue') || od.map(i => E.instState(L, i).status).find(s => s === 'Grace Period') || 'Due';
           const d = L.deviceId ? E.device(L.deviceId) : null;
           const isOff = !!(d && d.power && d.power.off);
           const state = isOff ? chip('Switched Off') : chip('Phone On');
@@ -1446,9 +1704,9 @@
               : isOff
                 ? btn('phonePower', 'Restore phone', { sm: 1, cls: 'primary', d: { id: L.id, off: 0 } })
                 : btn('phonePower', 'Switch off phone', { sm: 1, cls: 'danger', d: { id: L.id, off: 1 } });
-          return `<tr><td><button class="link" data-act="openLease" data-id="${esc(L.id)}">${esc(custName(L.customerId))}</button><br><span class="muted small">${esc(L.id)} · ${esc(E.cust(L.customerId).phone || '')}</span></td><td>${d ? '<b>' + esc(d.imei) + '</b>' + (isOff ? '<br><span class="muted small">' + esc(d.power.by) + ', ' + fd(d.power.date) + '</span>' : '') : '<span class="muted">None</span>'}</td><td class="r"><b>${$m(amt)}</b><br><span class="muted small">${days} days late</span></td><td>${state}</td><td>${action}</td></tr>`;
+          return `<tr><td><button class="link" data-act="openLease" data-id="${esc(L.id)}">${esc(custName(L.customerId))}</button><br><span class="muted small">${esc(L.id)} · ${esc(E.cust(L.customerId).phone || '')}</span></td><td>${d ? '<b>' + esc(d.imei) + '</b>' + (isOff ? '<br><span class="muted small">' + esc(d.power.by) + ', ' + fd(d.power.date) + '</span>' : '') : '<span class="muted">None</span>'}</td><td class="r"><b>${$m(amt)}</b><br><span class="muted small">${days} day${days === 1 ? '' : 's'} past due</span></td><td>${chip(instStatus)}</td><td>${state}</td><td>${action}</td></tr>`;
         }).join('') + '</tbody></table></div>'
-      : '<div class="audit-empty">No installment is past the grace period. Phones can only be switched off when a client misses an installment beyond grace.</div>';
+      : '<div class="audit-empty">No payment is missed. The switch-off button appears as soon as an installment is unpaid on or after its due date.</div>';
     const offHtml = switchedOff.length
       ? '<div class="scroll"><table class="t"><thead><tr><th>IMEI</th><th>Customer / lease</th><th>Switched off by</th><th>Reason</th><th></th></tr></thead><tbody>' +
         switchedOff.map(d => {
@@ -1463,16 +1721,16 @@
     return {
       eyebrow: 'Product admin',
       title: 'Catalogue, pricing and device control',
-      intro: `${plural(act.length, 'price is', 'prices are')} on sale across ${plural(E.s.products.length, 'phone', 'phones')}. Editing a price creates a new version, so signed agreements never change. Phones can be switched off when an installment stays overdue past the grace period.`,
+      intro: `${plural(act.length, 'price is', 'prices are')} on sale across ${plural(E.s.products.length, 'phone', 'phones')}. Editing a price creates a new version, so signed agreements never change. Missed payments are flagged immediately on the due date and the switch-off button appears right away.`,
       metrics: [
         { h: 'Prices on sale', v: act.length, note: 'Active and effective', good: 1 },
         { h: 'Drafts to activate', v: dr.length, note: 'Need an approver' },
-        { h: 'Overdue leases', v: overdueLeases.length, note: 'Past grace period', bad: overdueLeases.length },
+        { h: 'Payments missed', v: missedLeases.length, note: 'Unpaid on or after due date', bad: missedLeases.length },
         { h: 'Phones switched off', v: switchedOff.length, note: 'Remote power-off active', bad: switchedOff.length }
       ],
       rows: [
         [
-          { title: 'Missed installments — switch off phone', label: 'Device control', html: missedHtml },
+          { title: 'Missed payments — switch off phone', label: 'Device control', html: missedHtml },
           { title: 'Phones switched off', label: 'Remote state', html: offHtml }
         ],
         [
@@ -2452,7 +2710,7 @@
       if (E.can('device.switchOff') && L.deviceId) {
         const d = E.device(L.deviceId);
         const isOff = !!(d.power && d.power.off);
-        if (!isOff && E.overdueInstallments(L).length) act.push(btn('phonePower', 'Switch off phone', { cls: 'danger', d: { id: L.id, off: 1 } }));
+        if (!isOff && E.missedInstallments(L).length) act.push(btn('phonePower', 'Switch off phone', { cls: 'danger', d: { id: L.id, off: 1 } }));
         if (isOff) act.push(btn('phonePower', 'Restore phone', { cls: 'primary', d: { id: L.id, off: 0 } }));
       }
     }
@@ -2659,13 +2917,13 @@
       const d = L ? (L.deviceId ? E.device(L.deviceId) : null) : (E.device(el.dataset.dev) || null);
       if (!d) return toast('No phone is linked to this action.', 'bad');
       const c = L ? E.cust(L.customerId) : null;
-      const od = L ? E.overdueInstallments(L) : [];
+      const od = L ? E.missedInstallments(L) : [];
       const amt = od.reduce((s, i) => s + E.instOutstanding(L, i), 0);
       const days = od.length ? Math.max(...od.map(i => E.instState(L, i).daysPast)) : 0;
       const intro = '<p>IMEI <b>' + esc(d.imei) + '</b>' +
         (c ? ' · ' + esc(c.name) + (c.phone ? ' (' + esc(c.phone) + ')' : '') : '') +
         (L ? ' · ' + esc(L.id) : '') + '</p>' +
-        (off ? '<p>' + (od.length ? '<b>' + od.length + ' overdue installment' + (od.length > 1 ? 's' : '') + '</b> totaling ' + $m(amt) + ', up to ' + days + ' days past grace.' : 'No installment is past grace.') + '</p>' : '');
+        (off ? '<p>' + (od.length ? '<b>' + od.length + ' unpaid installment' + (od.length > 1 ? 's' : '') + '</b> totaling ' + $m(amt) + ', up to ' + days + ' days past due.' : 'No payment is missed.') + '</p>' : '');
       reasonForm(
         off ? 'Switch off phone' : 'Restore phone',
         'Reason (recorded in the audit log)',
@@ -2844,8 +3102,8 @@
 
           { n: 'employmentSection', l: 'Employment or business', t: 'section' },
           { n: 'employmentType', l: 'How the customer earns a living', t: 'select', o: [['', 'Choose'], ['Salaried employee', 'Salaried employee'], ['Self-employed or business owner', 'Self-employed or business owner'], ['Casual work or mobile-money income', 'Casual work or mobile-money income']] },
-          { n: 'employer', l: 'Employer or business name' },
-          { n: 'position', l: 'Position or role' },
+          { n: 'employer', l: 'Employer or business name', when: { field: 'employmentType', values: ['Salaried employee'] } },
+          { n: 'position', l: 'Position or role', when: { field: 'employmentType', values: ['Salaried employee'] } },
           { n: 'months', l: 'Months in this work', t: 'number', p: '0', step: '1' },
           { n: 'workLocation', l: 'Workplace location', t: 'textarea' },
 
@@ -2982,9 +3240,9 @@
         intro: `Identity, affordability, repayment capacity, history with us, fraud indicators and risk limits are checked together. Policy limit for the installment is ${E.s.settings.affordability}% of income.`,
         fields: [
           { n: 's', l: 'Income source', t: 'select', o: [['Salaried', 'Salaried'], ['Business', 'Self-employed or business (uses cash flow)'], ['Casual', 'Casual or mobile-money income (counted at 80%)']], v: I.source || 'Salaried' },
-          { n: 'i', l: 'Declared monthly income (KES)', t: 'number', v: k(I.income) },
-          { n: 'f', l: 'Average monthly net cash flow (KES)', t: 'number', v: k(I.cashflow), h: 'Required for business income. Take it from statements.' },
-          { n: 'o', l: 'Existing monthly obligations (KES)', t: 'number', v: k(I.obligations) || 0, h: 'Loans, other leases and regular commitments.' },
+          { n: 'i', l: 'Declared monthly income (KES)', t: 'number', money: true, v: k(I.income) },
+          { n: 'f', l: 'Average monthly net cash flow (KES)', t: 'number', money: true, v: k(I.cashflow), h: 'Required for business income. Take it from statements.' },
+          { n: 'o', l: 'Existing monthly obligations (KES)', t: 'number', money: true, v: k(I.obligations) || 0, h: 'Loans, other leases and regular commitments.' },
           { n: 'x', l: 'I suspect fraud on this application', t: 'checkbox', v: I.fraudSuspected },
           { n: 'n', l: 'Reviewer notes', t: 'textarea', v: I.notes || '' }
         ],
@@ -3196,7 +3454,7 @@
         fields: [
           { n: 't', l: 'Type', t: 'select', o: [['waiver', 'Waive part of an installment'], ['refund', 'Refund customer credit']] },
           { n: 'i', l: 'Installment (for a waiver)', t: 'select', o: L.installments.map(i => [i.id, `Installment ${i.no}, ${$m(E.instOutstanding(L, i))} outstanding`]) },
-          { n: 'a', l: 'Amount (KES)', t: 'number' },
+          { n: 'a', l: 'Amount (KES)', t: 'number', money: true },
           { n: 'r', l: 'Reason', t: 'textarea' }
         ],
         onSubmit: v => {
@@ -3231,7 +3489,7 @@
       openForm({
         title: 'Pay a different amount',
         intro: `Requested ${$m(p.amount)}. A mismatch is held for review and is not applied.`,
-        fields: [{ n: 'a', l: 'Amount paid (KES)', t: 'number', v: p.amount / 100 - 500 }],
+        fields: [{ n: 'a', l: 'Amount paid (KES)', t: 'number', money: true, v: p.amount / 100 - 500 }],
         onSubmit: v => {
           E.simPay(p.id, { amount: KES(+v.a) });
           return 'Callback received with a different amount.';
@@ -3255,7 +3513,7 @@
         submit: 'Send payment',
         fields: [
           { n: 'r', l: 'Account reference', t: 'select', o: [...E.s.leases.map(l => [l.id, `${l.id}, ${custName(l.customerId)}`]), ['LSE-9999', 'LSE-9999 (unknown reference)']] },
-          { n: 'a', l: 'Amount (KES)', t: 'number', v: 2000 }
+          { n: 'a', l: 'Amount (KES)', t: 'number', money: true, v: 2000 }
         ],
         onSubmit: v => {
           E.simC2B({ ref: v.r, amount: KES(+v.a) });
@@ -3321,7 +3579,7 @@
           { n: 'model', l: 'Model' },
           { n: 'storage', l: 'Storage', p: '128GB' },
           { n: 'cond', l: 'Condition', t: 'select', o: [['New', 'New'], ['Refurbished', 'Refurbished']] },
-          { n: 'cash', l: 'Cash reference price (KES)', t: 'number' }
+          { n: 'cash', l: 'Cash reference price (KES)', t: 'number', money: true }
         ],
         onSubmit: v => {
           E.addProduct({ code: v.code.trim(), brand: v.brand.trim(), model: v.model.trim(), storage: v.storage, condition: v.cond, cashPrice: KES(+v.cash) });
@@ -3399,12 +3657,12 @@
           { n: 'du', l: 'Permitted durations (months, comma separated)', v: S.durations.join(', ') },
           { n: 'gr', l: 'Default grace period (days)', t: 'number', v: S.graceDays },
           { n: 'rs', l: 'Reservation hold (days from approval)', t: 'number', v: S.reservationDays },
-          { n: 'al', l: 'Approver limit (KES, total lease price)', t: 'number', v: k(S.approverLimit) },
-          { n: 'sl', l: 'Senior Approver limit (KES)', t: 'number', v: k(S.seniorLimit) },
-          { n: 'el', l: 'Exposure limit per customer (KES)', t: 'number', v: k(S.exposureLimit) },
+          { n: 'al', l: 'Approver limit (KES, total lease price)', t: 'number', money: true, v: k(S.approverLimit) },
+          { n: 'sl', l: 'Senior Approver limit (KES)', t: 'number', money: true, v: k(S.seniorLimit) },
+          { n: 'el', l: 'Exposure limit per customer (KES)', t: 'number', money: true, v: k(S.exposureLimit) },
           { n: 'af', l: 'Affordability limit (% of income)', t: 'number', v: S.affordability },
           { n: 'ds', l: 'Maximum debt service ratio (%)', t: 'number', v: S.maxDsr },
-          { n: 'mi', l: 'Minimum monthly income (KES)', t: 'number', v: k(S.minIncome) },
+          { n: 'mi', l: 'Minimum monthly income (KES)', t: 'number', money: true, v: k(S.minIncome) },
           { n: 'co', l: 'Company name on agreements', v: S.company },
           { n: 'pb', l: 'Paybill number on agreements', v: S.paybill },
           { n: 'ao', l: 'System transfers ownership automatically when every completion check passes', t: 'checkbox', v: S.autoOwnership }
@@ -3623,12 +3881,12 @@
       if (!E.s.products.length) return toast('Add a phone in Catalogue before importing stock.', 'bad');
       openForm({
         title: 'Import phones',
-        intro: 'Upload a CSV/TXT file or paste rows from a stock sheet. All rows are checked first; valid phones are registered into stock together, and any invalid row is listed with its line number before anything is imported.',
+        intro: 'Upload a CSV, TXT, or PDF file or paste rows from a stock sheet. PDFs must contain selectable text (scanned images are not supported). All rows are checked first; valid phones are registered into stock together, and any invalid row is listed with its line number before anything is imported.',
         submit: 'Import phones',
         fields: [
           { n: 'p', l: 'Default model', t: 'select', o: E.s.products.map(p => [p.id, prodName(p.id)]), h: 'Used when a row does not include a model.' },
           { n: 'c', l: 'Default condition', t: 'select', o: ['New', 'Refurbished', 'Returned'].map(x => [x, x]) },
-          { n: 'file', l: 'Spreadsheet file (CSV or TXT)', t: 'fileText', target: 'rows', accept: '.csv,.txt,text/csv,text/plain', h: 'Optional. The file contents load below, and you can edit them before importing.' },
+          { n: 'file', l: 'Stock file (CSV, TXT or PDF)', t: 'fileText', target: 'rows', accept: '.csv,.txt,.pdf,text/csv,text/plain,application/pdf', h: 'Optional. CSV, TXT, and text-based PDF files load below, and you can edit them before importing.' },
           { n: 'rows', l: 'Phones to import', t: 'textarea', p: 'IMEI, Model, Condition\n356345100177814, Samsung Galaxy 265, New\n356345100177822', h: 'One phone per line. IMEI is required. Model can be a product code or model name; condition defaults to the selected condition. Header row is optional.' }
         ],
         onSubmit: v => {
@@ -3662,9 +3920,9 @@
       intro: base ? 'Creates a draft. The current version keeps serving signed agreements.' : 'New prices start as drafts and need activation.',
       fields: [
         ...(base ? [] : [{ n: 'p', l: 'Phone', t: 'select', o: E.s.products.map(p => [p.id, prodName(p.id)]) }, { n: 'm', l: 'Duration', t: 'select', o: E.s.settings.durations.map(m => [m, m + ' months']) }]),
-        { n: 't', l: 'Total lease price (KES)', t: 'number', v: base ? base.total / 100 : '' },
+        { n: 't', l: 'Total lease price (KES)', t: 'number', money: true, v: base ? base.total / 100 : '' },
         { n: 'dt', l: 'Deposit rule', t: 'select', o: [['fixed', 'Fixed amount (KES)'], ['percent', 'Percentage of total']], v: base ? base.depositType : 'fixed' },
-        { n: 'dv', l: 'Deposit value', t: 'number', v: base ? (base.depositType === 'percent' ? base.depositValue : base.depositValue / 100) : '', h: 'KES for a fixed amount, or a percentage.' },
+        { n: 'dv', l: 'Deposit value', t: 'number', money: true, v: base ? (base.depositType === 'percent' ? base.depositValue : base.depositValue / 100) : '', h: 'KES for a fixed amount, or a percentage.' },
         { n: 'g', l: 'Grace period (days)', t: 'number', v: base ? base.graceDays : E.s.settings.graceDays },
         { n: 'f', l: 'Effective from', t: 'date', v: base ? E.s.date : E.s.date }
       ],

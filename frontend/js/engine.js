@@ -2,12 +2,12 @@
 'use strict';
 
 let _DATA, _LEDGER;
-if (typeof module !== 'undefined' && module.exports) {
-  _DATA = require('./data');
-  _LEDGER = require('./ledger');
-} else {
+if (typeof window !== 'undefined') {
   _DATA = window.SpectrumData || window.SpectrumDataData;
   _LEDGER = window.SpectrumLedger || window.SpectrumLedger;
+} else if (typeof module !== 'undefined' && module.exports) {
+  _DATA = require('./data');
+  _LEDGER = require('./ledger');
 }
 
 const {
@@ -48,7 +48,7 @@ class Engine {
     return out;
   }
 
-  static blank(date = '2026-10-14') {
+  static blank(date = '2026-12-26') {
     return {
       v: 3,
       date,
@@ -358,7 +358,8 @@ class Engine {
     }
     if (!d.address || !d.address.trim()) err.push('Residential address is required.');
     if (!d.county) err.push('Select a county.');
-    if (!d.employment || !d.employment.type || !d.employment.name || !d.employment.position || !Number.isFinite(+d.employment.months) || +d.employment.months < 0 || !d.employment.location) err.push('Complete the employment or business details.');
+    const employmentNeedsEmployer = ['Salaried', 'Salaried employee'].includes(d.employment?.type);
+    if (!d.employment || !d.employment.type || (employmentNeedsEmployer && (!d.employment.name || !d.employment.position)) || !Number.isFinite(+d.employment.months) || +d.employment.months < 0 || !d.employment.location) err.push('Complete the employment or business details.');
     if (!d.consent || !d.consent.privacy || !d.consent.creditCheck) err.push('The customer must accept the privacy notice and identity/credit checks.');
     if (!d.registeringAgent) err.push('Select the registering agent.');
     if (!d.kyc || !d.kyc.idFront || !d.kyc.photo || (d.idType !== 'Passport' && !d.kyc.idBack)) err.push('Upload the required identity document images and customer photo.');
@@ -384,7 +385,8 @@ class Engine {
       kyc: { status: 'Pending', by: null, at: null, note: d.kyc.note || '', documents: d.kyc },
       registeringAgent: d.registeringAgent,
       consent: { given: true, privacyNoticeVersion: '1.0', identityAndCreditChecks: true, marketingSms: !!d.consent.marketingSms, at: this.s.date },
-      createdAt: this.s.date
+      createdAt: this.s.date,
+      registeredAt: new Date().toISOString()
     };
     this.s.customers.push(c);
     this.log('CUSTOMER', c.id, `Registered ${c.name}`);
@@ -502,6 +504,15 @@ class Engine {
     return (L.installments || []).filter(i => this.instState(L, i).status === 'Overdue');
   }
 
+  /* An installment counts as missed as soon as its due date passes unpaid,
+     including during the grace period. */
+  missedInstallments(L) {
+    return (L.installments || []).filter(i => {
+      const st = this.instState(L, i);
+      return st.outstanding > 0 && this.s.date >= i.due;
+    });
+  }
+
   setPhonePower(leaseId, off, reason) {
     this.need('device.switchOff');
     const L = this.lease(leaseId);
@@ -510,8 +521,8 @@ class Engine {
     const current = !!(d.power && d.power.off);
     if (off) {
       if (L.closed || L.terminated) this.fail('Cannot switch off a phone on a closed or terminated lease.');
-      const overdue = this.overdueInstallments(L);
-      if (!overdue.length) this.fail('A phone can only be switched off when an installment is overdue past the grace period.');
+      const missed = this.missedInstallments(L);
+      if (!missed.length) this.fail('A phone can only be switched off when an installment is unpaid on or after its due date.');
       if (current) this.fail('This phone is already switched off.');
     } else if (!current) {
       this.fail('This phone is not switched off.');
@@ -525,7 +536,7 @@ class Engine {
       leaseId: L.id,
       customerId: L.customerId,
       imei: d.imei,
-      reason: String(reason || '').trim() || (off ? 'Installment overdue past grace period' : 'Phone restored')
+      reason: String(reason || '').trim() || (off ? 'Installment unpaid after due date' : 'Phone restored')
     };
     d.power = power;
     this.devEvent(d, (off ? 'Switched off' : 'Restored') + ' remotely: ' + power.reason);
@@ -1237,6 +1248,7 @@ class Engine {
       return { status: 'Settlement Pending', flags };
     }
     const st = L.installments.map(i => this.instState(L, i));
+    if (this.missedInstallments(L).length) flags.push('Payment Missed');
     let status = 'Active';
     if (st.some(x => x.status === 'Overdue')) {
       status = this.s.tasks.some(t => t.leaseId === L.id && t.status !== 'Resolved') ? 'Collections' : 'Overdue';
@@ -2136,12 +2148,11 @@ class Engine {
   }
 }
 
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { Engine };
-}
 if (typeof window !== 'undefined') {
   window.SpectrumEngine = { Engine };
   window.SpectrumEngine = window.SpectrumEngine;
+} else if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { Engine };
 }
 
 })();

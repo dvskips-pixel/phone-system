@@ -48,7 +48,7 @@ class Engine {
     return out;
   }
 
-  static blank(date = '2026-10-14') {
+  static blank(date = '2026-12-26') {
     return {
       v: 3,
       date,
@@ -384,7 +384,8 @@ class Engine {
       kyc: { status: 'Pending', by: null, at: null, note: d.kyc.note || '', documents: d.kyc },
       registeringAgent: d.registeringAgent,
       consent: { given: true, privacyNoticeVersion: '1.0', identityAndCreditChecks: true, marketingSms: !!d.consent.marketingSms, at: this.s.date },
-      createdAt: this.s.date
+      createdAt: this.s.date,
+      registeredAt: new Date().toISOString()
     };
     this.s.customers.push(c);
     this.log('CUSTOMER', c.id, `Registered ${c.name}`);
@@ -502,6 +503,15 @@ class Engine {
     return (L.installments || []).filter(i => this.instState(L, i).status === 'Overdue');
   }
 
+  /* An installment counts as missed as soon as its due date passes unpaid,
+     including during the grace period. */
+  missedInstallments(L) {
+    return (L.installments || []).filter(i => {
+      const st = this.instState(L, i);
+      return st.outstanding > 0 && this.s.date >= i.due;
+    });
+  }
+
   setPhonePower(leaseId, off, reason) {
     this.need('device.switchOff');
     const L = this.lease(leaseId);
@@ -510,8 +520,8 @@ class Engine {
     const current = !!(d.power && d.power.off);
     if (off) {
       if (L.closed || L.terminated) this.fail('Cannot switch off a phone on a closed or terminated lease.');
-      const overdue = this.overdueInstallments(L);
-      if (!overdue.length) this.fail('A phone can only be switched off when an installment is overdue past the grace period.');
+      const missed = this.missedInstallments(L);
+      if (!missed.length) this.fail('A phone can only be switched off when an installment is unpaid on or after its due date.');
       if (current) this.fail('This phone is already switched off.');
     } else if (!current) {
       this.fail('This phone is not switched off.');
@@ -525,7 +535,7 @@ class Engine {
       leaseId: L.id,
       customerId: L.customerId,
       imei: d.imei,
-      reason: String(reason || '').trim() || (off ? 'Installment overdue past grace period' : 'Phone restored')
+      reason: String(reason || '').trim() || (off ? 'Installment unpaid after due date' : 'Phone restored')
     };
     d.power = power;
     this.devEvent(d, (off ? 'Switched off' : 'Restored') + ' remotely: ' + power.reason);
@@ -1237,6 +1247,7 @@ class Engine {
       return { status: 'Settlement Pending', flags };
     }
     const st = L.installments.map(i => this.instState(L, i));
+    if (this.missedInstallments(L).length) flags.push('Payment Missed');
     let status = 'Active';
     if (st.some(x => x.status === 'Overdue')) {
       status = this.s.tasks.some(t => t.leaseId === L.id && t.status !== 'Resolved') ? 'Collections' : 'Overdue';
