@@ -2929,8 +2929,7 @@ if (typeof window !== 'undefined') {
 }
 
 })();
-
-  </script>
+</script>
   <script>
 (function () {
 'use strict';
@@ -3022,8 +3021,7 @@ if (typeof window !== 'undefined') {
   window.SpectrumLedgerLedger = window.SpectrumLedger;
 }
 })();
-
-  </script>
+</script>
   <script>
 (function () {
 'use strict';
@@ -3075,7 +3073,7 @@ class Engine {
     return out;
   }
 
-  static blank(date = '2026-10-14') {
+  static blank(date = '2026-12-26') {
     return {
       v: 3,
       date,
@@ -3411,7 +3409,8 @@ class Engine {
       kyc: { status: 'Pending', by: null, at: null, note: d.kyc.note || '', documents: d.kyc },
       registeringAgent: d.registeringAgent,
       consent: { given: true, privacyNoticeVersion: '1.0', identityAndCreditChecks: true, marketingSms: !!d.consent.marketingSms, at: this.s.date },
-      createdAt: this.s.date
+      createdAt: this.s.date,
+      registeredAt: new Date().toISOString()
     };
     this.s.customers.push(c);
     this.log('CUSTOMER', c.id, `Registered ${c.name}`);
@@ -3529,6 +3528,15 @@ class Engine {
     return (L.installments || []).filter(i => this.instState(L, i).status === 'Overdue');
   }
 
+  /* An installment counts as missed as soon as its due date passes unpaid,
+     including during the grace period. */
+  missedInstallments(L) {
+    return (L.installments || []).filter(i => {
+      const st = this.instState(L, i);
+      return st.outstanding > 0 && this.s.date >= i.due;
+    });
+  }
+
   setPhonePower(leaseId, off, reason) {
     this.need('device.switchOff');
     const L = this.lease(leaseId);
@@ -3537,8 +3545,8 @@ class Engine {
     const current = !!(d.power && d.power.off);
     if (off) {
       if (L.closed || L.terminated) this.fail('Cannot switch off a phone on a closed or terminated lease.');
-      const overdue = this.overdueInstallments(L);
-      if (!overdue.length) this.fail('A phone can only be switched off when an installment is overdue past the grace period.');
+      const missed = this.missedInstallments(L);
+      if (!missed.length) this.fail('A phone can only be switched off when an installment is unpaid on or after its due date.');
       if (current) this.fail('This phone is already switched off.');
     } else if (!current) {
       this.fail('This phone is not switched off.');
@@ -3552,7 +3560,7 @@ class Engine {
       leaseId: L.id,
       customerId: L.customerId,
       imei: d.imei,
-      reason: String(reason || '').trim() || (off ? 'Installment overdue past grace period' : 'Phone restored')
+      reason: String(reason || '').trim() || (off ? 'Installment unpaid after due date' : 'Phone restored')
     };
     d.power = power;
     this.devEvent(d, (off ? 'Switched off' : 'Restored') + ' remotely: ' + power.reason);
@@ -4264,6 +4272,7 @@ class Engine {
       return { status: 'Settlement Pending', flags };
     }
     const st = L.installments.map(i => this.instState(L, i));
+    if (this.missedInstallments(L).length) flags.push('Payment Missed');
     let status = 'Active';
     if (st.some(x => x.status === 'Overdue')) {
       status = this.s.tasks.some(t => t.leaseId === L.id && t.status !== 'Resolved') ? 'Collections' : 'Overdue';
@@ -5172,8 +5181,7 @@ if (typeof window !== 'undefined') {
 }
 
 })();
-
-  </script>
+</script>
   <script>
 'use strict';
 
@@ -5901,7 +5909,7 @@ if (typeof window !== 'undefined') {
   const TONE = {
     ok: ['Paid', 'Active', 'Approved', 'Activated', 'Success', 'Verified', 'Customer-Owned', 'Closed', 'Processed', 'Sent', 'Matched', 'Pass', 'Resolved', 'Issued', 'Fully Paid', 'Signed', 'Deposit Received'],
     warn: ['Due', 'Grace Period', 'Pending', 'Partially Paid', 'Under Review', 'Submitted', 'Deposit Pending', 'Agreement Pending', 'Reserved', 'Ready for Handover', 'Promised', 'Open', 'Retry queued', 'Pending approval', 'Refer', 'Quarantined', 'More Information Required', 'Settlement Pending', 'Ownership Transfer Pending', 'Pending Activation', 'Received', 'Escalated', 'On Hold', 'Awaiting', 'Awaiting signatures'],
-    bad: ['Overdue', 'Rejected', 'Failed', 'Collections', 'Disputed', 'Terminated', 'Cancelled', 'Expired', 'Unmatched', 'Declined', 'Reversed', 'Initiation Failed', 'Needs review', 'Switched Off'],
+    bad: ['Overdue', 'Rejected', 'Failed', 'Collections', 'Disputed', 'Terminated', 'Cancelled', 'Expired', 'Unmatched', 'Declined', 'Reversed', 'Initiation Failed', 'Needs review', 'Switched Off', 'Payment Missed'],
     info: ['Draft', 'Duplicate', 'Suppressed', 'Inactive', 'Superseded', 'Locked']
   };
 
@@ -6043,7 +6051,7 @@ if (typeof window !== 'undefined') {
         const file = input.files?.[0];
         if (!file) return;
         try {
-          target.value = await file.text();
+          target.value = await readImportFile(file);
           d.querySelector('#ferr').replaceChildren();
           target.dispatchEvent(new Event('input', { bubbles: true }));
         } catch (e) {
@@ -6156,13 +6164,223 @@ if (typeof window !== 'undefined') {
     d.showModal();
   }
 
+  function pdfBytesToText(bytes) {
+    let out = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      out += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return out;
+  }
+
+  async function inflatePdfBytes(bytes) {
+    if (typeof DecompressionStream !== 'function') return null;
+    for (const format of ['deflate', 'deflate-raw']) {
+      try {
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(format));
+        const buffer = await new Response(stream).arrayBuffer();
+        return new Uint8Array(buffer);
+      } catch (e) { /* try the next deflate wrapper */ }
+    }
+    return null;
+  }
+
+  function pdfLiteralString(source, start) {
+    let i = start + 1, depth = 1, out = '';
+    while (i < source.length && depth > 0) {
+      const ch = source[i++];
+      if (ch === '\\') {
+        const next = source[i++];
+        if (next === 'n') out += '\n';
+        else if (next === 'r') out += '\r';
+        else if (next === 't') out += '\t';
+        else if (next === 'b') out += '\b';
+        else if (next === 'f') out += '\f';
+        else if (next === '\r') { if (source[i] === '\n') i++; }
+        else if (next === '\n') { /* line continuation */ }
+        else if (next !== undefined && /[0-7]/.test(next)) {
+          let oct = next;
+          while (oct.length < 3 && i < source.length && /[0-7]/.test(source[i])) oct += source[i++];
+          out += String.fromCharCode(parseInt(oct, 8));
+        } else if (next !== undefined) out += next;
+      } else if (ch === '(') { depth++; out += ch; }
+      else if (ch === ')') { depth--; if (depth > 0) out += ch; }
+      else out += ch;
+    }
+    return { value: out, next: i };
+  }
+
+  function pdfHexString(hex) {
+    const cleaned = String(hex || '').replace(/[^0-9a-fA-F]/g, '');
+    const padded = cleaned.length % 2 ? cleaned + '0' : cleaned;
+    let out = '';
+    for (let i = 0; i < padded.length; i += 2) out += String.fromCharCode(parseInt(padded.slice(i, i + 2), 16));
+    return out;
+  }
+
+  function extractTextFromPdfStream(content) {
+    const out = [];
+    let line = '', gap = false, lastY = null;
+    const flush = () => { const text = line.replace(/\s+/g, ' ').trim(); if (text) out.push(text); line = ''; gap = false; };
+    const append = value => {
+      const cleaned = String(value || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').replace(/\r/g, '');
+      if (!cleaned) return;
+      cleaned.split('\n').forEach((part, index) => {
+        if (index > 0) flush();
+        if (!part) return;
+        if (gap && line && !/\s$/.test(line) && !/^\s/.test(part)) line += ' ';
+        line += part;
+        gap = false;
+      });
+    };
+    const operands = [];
+    let i = 0;
+    while (i < content.length) {
+      const ch = content[i];
+      if (ch === '%') { while (i < content.length && content[i] !== '\n' && content[i] !== '\r') i++; continue; }
+      if (/\s/.test(ch)) { i++; continue; }
+      if (ch === '(') {
+        const parsed = pdfLiteralString(content, i);
+        operands.push({ type: 'string', value: parsed.value });
+        i = parsed.next;
+        continue;
+      }
+      if (ch === '<' && content[i + 1] !== '<') {
+        const end = content.indexOf('>', i + 1);
+        if (end < 0) break;
+        operands.push({ type: 'string', value: pdfHexString(content.slice(i + 1, end)) });
+        i = end + 1;
+        continue;
+      }
+      if (ch === '<' && content[i + 1] === '<') { i += 2; continue; }
+      if (ch === '>' && content[i + 1] === '>') { i += 2; continue; }
+      if (ch === '[') {
+        i++;
+        let arr = '', lastGap = false;
+        while (i < content.length && content[i] !== ']') {
+          const c = content[i];
+          if (c === '(') {
+            const parsed = pdfLiteralString(content, i);
+            if (lastGap && arr && !/\s$/.test(arr)) arr += ' ';
+            arr += parsed.value;
+            lastGap = false;
+            i = parsed.next;
+          } else if (c === '<' && content[i + 1] !== '<') {
+            const end = content.indexOf('>', i + 1);
+            if (end < 0) { i = content.length; break; }
+            if (lastGap && arr && !/\s$/.test(arr)) arr += ' ';
+            arr += pdfHexString(content.slice(i + 1, end));
+            lastGap = false;
+            i = end + 1;
+          } else if (/\s/.test(c)) { i++; }
+          else {
+            const start = i;
+            while (i < content.length && !/[\s\[\]<>()\/%]/.test(content[i])) i++;
+            if (i === start) { i++; continue; }
+            const number = Number(content.slice(start, i));
+            if (Number.isFinite(number) && number < -180) lastGap = true;
+          }
+        }
+        if (i < content.length && content[i] === ']') i++;
+        operands.push({ type: 'string', value: arr });
+        continue;
+      }
+      if (ch === '/') {
+        i++;
+        while (i < content.length && !/[\s\[\]<>()\/%]/.test(content[i])) i++;
+        operands.push({ type: 'name' });
+        continue;
+      }
+      const start = i;
+      while (i < content.length && !/[\s\[\]<>()\/%]/.test(content[i])) i++;
+      if (i === start) { i++; continue; }
+      const token = content.slice(start, i);
+      if (/^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(token)) { operands.push({ type: 'number', value: Number(token) }); continue; }
+      if (token === 'Tj' || token === 'TJ') {
+        append(operands.filter(x => x.type === 'string').map(x => x.value).join(''));
+      } else if (token === "'" || token === '"') {
+        flush();
+        append(operands.filter(x => x.type === 'string').map(x => x.value).join(''));
+      } else if (token === 'Td' || token === 'TD') {
+        const nums = operands.filter(x => x.type === 'number').map(x => x.value);
+        const ty = nums[nums.length - 1] || 0;
+        const tx = nums[nums.length - 2] || 0;
+        if (ty !== 0) flush();
+        else if (line && tx !== 0) gap = true;
+      } else if (token === 'T*') {
+        flush();
+      } else if (token === 'Tm') {
+        const nums = operands.filter(x => x.type === 'number').map(x => x.value);
+        const y = nums.length >= 6 ? nums[5] : null;
+        if (lastY !== null && y !== null && Math.abs(y - lastY) > 1) flush();
+        else if (line) gap = true;
+        if (y !== null) lastY = y;
+      } else if (token === 'ET' || token === 'BT') {
+        // Keep text from separate text objects on the same baseline together.
+      }
+      operands.length = 0;
+    }
+    flush();
+    return out.join('\n');
+  }
+
+  async function extractPdfText(arrayBuffer) {
+    const bytes = new Uint8Array(arrayBuffer);
+    const raw = pdfBytesToText(bytes);
+    const pages = [];
+    let from = 0;
+    while (true) {
+      const sIdx = raw.indexOf('stream', from);
+      if (sIdx < 0) break;
+      if (sIdx >= 3 && raw.slice(sIdx - 3, sIdx) === 'end') { from = sIdx + 6; continue; }
+      const dictStart = raw.lastIndexOf('<<', sIdx);
+      const dict = dictStart >= 0 ? raw.slice(dictStart, sIdx) : '';
+      let dataStart = sIdx + 6;
+      if (raw[dataStart] === '\r') dataStart++;
+      if (raw[dataStart] === '\n') dataStart++;
+      const lenMatch = /\/Length\s+(\d+)/.exec(dict);
+      let dataEnd = -1;
+      if (lenMatch) {
+        const end = dataStart + Number(lenMatch[1]);
+        if (/^\s*endstream/.test(raw.slice(end, end + 20))) dataEnd = end;
+      }
+      if (dataEnd < 0) {
+        dataEnd = raw.indexOf('endstream', dataStart);
+        if (dataEnd < 0) break;
+        while (dataEnd > dataStart && /[\r\n]/.test(raw[dataEnd - 1])) dataEnd--;
+      }
+      const data = bytes.subarray(dataStart, dataEnd);
+      let content = null;
+      if (/\/FlateDecode/.test(dict)) {
+        const inflated = await inflatePdfBytes(data);
+        if (inflated) content = pdfBytesToText(inflated);
+      } else if (!/\/Filter/.test(dict)) {
+        content = pdfBytesToText(data);
+      }
+      if (content && /(?:BT|\bTj\b|\bTJ\b)/.test(content)) {
+        const text = extractTextFromPdfStream(content);
+        if (text.trim()) pages.push(text);
+      }
+      from = dataEnd + 9;
+    }
+    const output = pages.join('\n').trim();
+    if (!output) throw new Error('No readable text was found in that PDF. Use a text-based PDF or paste the rows instead.');
+    return output;
+  }
+
+  async function readImportFile(file) {
+    if (/\.pdf$/i.test(file.name || '') || /application\/pdf/i.test(file.type || '')) {
+      return extractPdfText(await file.arrayBuffer());
+    }
+    return file.text();
+  }
+
   function parsePhoneImport(text, defaultProductId, defaultCondition = 'New') {
     const rawLines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
     const lines = rawLines.map((raw, index) => ({ line: index + 1, text: raw.trim() }))
       .filter(item => item.text && !item.text.startsWith('#'));
     if (!lines.length) return { entries: [], errors: ['Add at least one phone row to import.'] };
     const sample = lines[0].text;
-    const delimiter = sample.includes('\t') ? '\t' : sample.includes(';') && !sample.includes(',') ? ';' : sample.includes(',') ? ',' : null;
+    const delimiter = sample.includes('\t') ? '\t' : sample.includes(';') && !sample.includes(',') ? ';' : sample.includes(',') ? ',' : sample.includes('|') ? '|' : null;
     const splitLine = line => {
       if (!delimiter) return [line.trim()];
       const out = [];
@@ -6182,12 +6400,24 @@ if (typeof window !== 'undefined') {
     };
     const rows = lines.map(item => ({ line: item.line, cells: splitLine(item.text) }));
     const norm = value => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const productAliases = p => [p.id, p.code, `${p.brand} ${p.model} ${p.storage}`, `${p.brand} ${p.model}`, `${p.model} ${p.storage}`, p.model].map(norm).filter(Boolean);
     const productMatch = value => {
       const v = norm(value);
       if (!v) return null;
-      return E.s.products.find(p => norm(p.id) === v || norm(p.code) === v ||
-        norm(`${p.brand} ${p.model} ${p.storage}`) === v || norm(`${p.brand} ${p.model}`) === v ||
-        norm(`${p.model} ${p.storage}`) === v || norm(p.model) === v) || null;
+      return E.s.products.find(p => productAliases(p).includes(v)) || null;
+    };
+    const productMatchLoose = value => {
+      const direct = productMatch(value);
+      if (direct) return direct;
+      const v = norm(value);
+      if (!v) return null;
+      let best = null, bestLen = 0;
+      E.s.products.forEach(p => {
+        productAliases(p).forEach(alias => {
+          if (alias.length > bestLen && (` ${v} `).includes(` ${alias} `)) { best = p; bestLen = alias.length; }
+        });
+      });
+      return best;
     };
     const conditionMap = { new: 'New', 'brand new': 'New', sealed: 'New', refurbished: 'Refurbished', refurb: 'Refurbished', used: 'Refurbished', 'pre-owned': 'Refurbished', preowned: 'Refurbished', returned: 'Returned' };
     const conditionValue = value => {
@@ -6196,18 +6426,48 @@ if (typeof window !== 'undefined') {
       return conditionMap[v] || String(value).trim();
     };
     const conditionLike = value => Object.prototype.hasOwnProperty.call(conditionMap, norm(value));
+    const escapeRegExp = value => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const conditionPattern = new RegExp(`(?:^|\\s)(${Object.keys(conditionMap).sort((a, b) => b.length - a.length).map(escapeRegExp).join('|')})(?=\\s|$)`, 'i');
+    const extractCondition = text => {
+      const m = conditionPattern.exec(text);
+      if (!m) return { rest: String(text || '').trim(), condition: '' };
+      const rest = (text.slice(0, m.index) + ' ' + text.slice(m.index + m[0].length)).replace(/\s+/g, ' ').trim();
+      return { rest, condition: conditionMap[norm(m[1])] || '' };
+    };
+    const parseSpacedRow = raw => {
+      const text = String(raw || '').replace(/\|/g, ' ').replace(/\s+/g, ' ').trim();
+      const im = /(^|[^0-9])((?:\d[ -]?){14}\d)(?![0-9])/.exec(text);
+      if (!im) return null;
+      const imei = im[2].replace(/[\s-]/g, '');
+      const before = text.slice(0, im.index).trim()
+        .replace(/^(?:\d+[.)]?\s*)+/, '')
+        .replace(/^(?:imei|serial(?:\s*(?:no\.?|number))?)\s*[:\-]?\s*/i, '')
+        .trim();
+      const after = text.slice(im.index + im[0].length).trim().replace(/^[:\-|]\s*/, '');
+      let modelCell = [before, after].filter(Boolean).join(' ')
+        .replace(/^(?:model|product|phone|device)\s*[:\-]\s*/i, '')
+        .replace(/\b(?:in\s+stock|in-stock|available)\b/ig, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const extracted = extractCondition(modelCell);
+      return { imei, modelCell: extracted.rest, condCell: extracted.condition };
+    };
     const headerAliases = {
       imei: ['imei', 'imeinumber', 'imei number', 'serial', 'serialno', 'serialnumber', 'serial number'],
       model: ['model', 'product', 'phone', 'device', 'modelname', 'model name', 'productcode', 'product code', 'code'],
       condition: ['condition', 'devicecondition', 'device condition', 'state']
     };
     const headerIndex = (cells, key) => cells.findIndex(cell => headerAliases[key].includes(norm(cell)));
+    const hasHeaderWord = (text, key) => headerAliases[key].some(alias => (` ${text} `).includes(` ${alias} `));
     let imeiIdx = 0, modelIdx = -1, condIdx = -1, start = 0;
     const headerImei = headerIndex(rows[0].cells, 'imei');
+    const firstRowText = norm(rows[0].cells.join(' '));
     if (headerImei >= 0) {
       imeiIdx = headerImei;
       modelIdx = headerIndex(rows[0].cells, 'model');
       condIdx = headerIndex(rows[0].cells, 'condition');
+      start = 1;
+    } else if (rows[0].cells.length === 1 && hasHeaderWord(firstRowText, 'imei') && hasHeaderWord(firstRowText, 'model')) {
       start = 1;
     } else if (rows[0].cells.length > 1) {
       modelIdx = 1;
@@ -6216,17 +6476,31 @@ if (typeof window !== 'undefined') {
     const entries = [], errors = [];
     for (let i = start; i < rows.length; i++) {
       const { line, cells } = rows[i];
-      const imei = String(cells[imeiIdx] || '').trim().replace(/^['"]/, '').replace(/[\s-]/g, '').replace(/\.0+$/, '');
-      let modelCell = modelIdx >= 0 ? String(cells[modelIdx] || '').trim() : '';
-      let condCell = condIdx >= 0 ? String(cells[condIdx] || '').trim() : '';
+      let imei, modelCell, condCell;
+      if (cells.length === 1) {
+        const spaced = parseSpacedRow(cells[0]);
+        if (spaced) {
+          imei = spaced.imei;
+          modelCell = spaced.modelCell;
+          condCell = spaced.condCell;
+        } else {
+          imei = String(cells[0] || '').trim().replace(/^['"]/, '').replace(/[\s-]/g, '').replace(/\.0+$/, '');
+          modelCell = '';
+          condCell = '';
+        }
+      } else {
+        imei = String(cells[imeiIdx] || '').trim().replace(/^['"]/, '').replace(/[\s-]/g, '').replace(/\.0+$/, '');
+        modelCell = modelIdx >= 0 ? String(cells[modelIdx] || '').trim() : '';
+        condCell = condIdx >= 0 ? String(cells[condIdx] || '').trim() : '';
+      }
       if (!imei) { errors.push(`Line ${line}: IMEI is missing.`); continue; }
-      if (modelCell && !productMatch(modelCell) && !condCell && conditionLike(modelCell)) {
+      if (modelCell && !productMatchLoose(modelCell) && !condCell && conditionLike(modelCell)) {
         condCell = modelCell;
         modelCell = '';
       }
       let productId = defaultProductId || '';
       if (modelCell) {
-        const product = productMatch(modelCell);
+        const product = productMatchLoose(modelCell);
         if (!product) { errors.push(`Line ${line}: Unknown model "${modelCell}". Use a model name or product code from Catalogue.`); continue; }
         productId = product.id;
       }
@@ -6605,14 +6879,15 @@ if (typeof window !== 'undefined') {
       old = E.s.leases.filter(L => E.pricing(L.terms.pricingId).status !== 'Active');
     const noPrice = E.s.products.filter(p => !act.some(x => x.productId === p.id));
     const canPower = E.can('device.switchOff');
-    const overdueLeases = E.s.leases.filter(L => !L.closed && !L.terminated && L.activationDate && E.overdueInstallments(L).length);
+    const missedLeases = E.s.leases.filter(L => !L.closed && !L.terminated && L.activationDate && E.missedInstallments(L).length);
     const switchedOff = E.s.devices.filter(d => d.power && d.power.off);
-    const missedHtml = overdueLeases.length
-      ? '<div class="scroll"><table class="t"><thead><tr><th>Customer / lease</th><th>IMEI</th><th class="r">Overdue</th><th>Phone</th><th></th></tr></thead><tbody>' +
-        overdueLeases.map(L => {
-          const od = E.overdueInstallments(L);
+    const missedHtml = missedLeases.length
+      ? '<div class="scroll"><table class="t"><thead><tr><th>Customer / lease</th><th>IMEI</th><th class="r">Unpaid</th><th>Status</th><th>Phone</th><th></th></tr></thead><tbody>' +
+        missedLeases.map(L => {
+          const od = E.missedInstallments(L);
           const amt = od.reduce((s, i) => s + E.instOutstanding(L, i), 0);
           const days = Math.max(...od.map(i => E.instState(L, i).daysPast));
+          const instStatus = od.map(i => E.instState(L, i).status).find(s => s === 'Overdue') || od.map(i => E.instState(L, i).status).find(s => s === 'Grace Period') || 'Due';
           const d = L.deviceId ? E.device(L.deviceId) : null;
           const isOff = !!(d && d.power && d.power.off);
           const state = isOff ? chip('Switched Off') : chip('Phone On');
@@ -6623,9 +6898,9 @@ if (typeof window !== 'undefined') {
               : isOff
                 ? btn('phonePower', 'Restore phone', { sm: 1, cls: 'primary', d: { id: L.id, off: 0 } })
                 : btn('phonePower', 'Switch off phone', { sm: 1, cls: 'danger', d: { id: L.id, off: 1 } });
-          return `<tr><td><button class="link" data-act="openLease" data-id="${esc(L.id)}">${esc(custName(L.customerId))}</button><br><span class="muted small">${esc(L.id)} · ${esc(E.cust(L.customerId).phone || '')}</span></td><td>${d ? '<b>' + esc(d.imei) + '</b>' + (isOff ? '<br><span class="muted small">' + esc(d.power.by) + ', ' + fd(d.power.date) + '</span>' : '') : '<span class="muted">None</span>'}</td><td class="r"><b>${$m(amt)}</b><br><span class="muted small">${days} days late</span></td><td>${state}</td><td>${action}</td></tr>`;
+          return `<tr><td><button class="link" data-act="openLease" data-id="${esc(L.id)}">${esc(custName(L.customerId))}</button><br><span class="muted small">${esc(L.id)} · ${esc(E.cust(L.customerId).phone || '')}</span></td><td>${d ? '<b>' + esc(d.imei) + '</b>' + (isOff ? '<br><span class="muted small">' + esc(d.power.by) + ', ' + fd(d.power.date) + '</span>' : '') : '<span class="muted">None</span>'}</td><td class="r"><b>${$m(amt)}</b><br><span class="muted small">${days} day${days === 1 ? '' : 's'} past due</span></td><td>${chip(instStatus)}</td><td>${state}</td><td>${action}</td></tr>`;
         }).join('') + '</tbody></table></div>'
-      : '<div class="audit-empty">No installment is past the grace period. Phones can only be switched off when a client misses an installment beyond grace.</div>';
+      : '<div class="audit-empty">No payment is missed. The switch-off button appears as soon as an installment is unpaid on or after its due date.</div>';
     const offHtml = switchedOff.length
       ? '<div class="scroll"><table class="t"><thead><tr><th>IMEI</th><th>Customer / lease</th><th>Switched off by</th><th>Reason</th><th></th></tr></thead><tbody>' +
         switchedOff.map(d => {
@@ -6640,16 +6915,16 @@ if (typeof window !== 'undefined') {
     return {
       eyebrow: 'Product admin',
       title: 'Catalogue, pricing and device control',
-      intro: `${plural(act.length, 'price is', 'prices are')} on sale across ${plural(E.s.products.length, 'phone', 'phones')}. Editing a price creates a new version, so signed agreements never change. Phones can be switched off when an installment stays overdue past the grace period.`,
+      intro: `${plural(act.length, 'price is', 'prices are')} on sale across ${plural(E.s.products.length, 'phone', 'phones')}. Editing a price creates a new version, so signed agreements never change. Missed payments are flagged immediately on the due date and the switch-off button appears right away.`,
       metrics: [
         { h: 'Prices on sale', v: act.length, note: 'Active and effective', good: 1 },
         { h: 'Drafts to activate', v: dr.length, note: 'Need an approver' },
-        { h: 'Overdue leases', v: overdueLeases.length, note: 'Past grace period', bad: overdueLeases.length },
+        { h: 'Payments missed', v: missedLeases.length, note: 'Unpaid on or after due date', bad: missedLeases.length },
         { h: 'Phones switched off', v: switchedOff.length, note: 'Remote power-off active', bad: switchedOff.length }
       ],
       rows: [
         [
-          { title: 'Missed installments — switch off phone', label: 'Device control', html: missedHtml },
+          { title: 'Missed payments — switch off phone', label: 'Device control', html: missedHtml },
           { title: 'Phones switched off', label: 'Remote state', html: offHtml }
         ],
         [
@@ -7629,7 +7904,7 @@ if (typeof window !== 'undefined') {
       if (E.can('device.switchOff') && L.deviceId) {
         const d = E.device(L.deviceId);
         const isOff = !!(d.power && d.power.off);
-        if (!isOff && E.overdueInstallments(L).length) act.push(btn('phonePower', 'Switch off phone', { cls: 'danger', d: { id: L.id, off: 1 } }));
+        if (!isOff && E.missedInstallments(L).length) act.push(btn('phonePower', 'Switch off phone', { cls: 'danger', d: { id: L.id, off: 1 } }));
         if (isOff) act.push(btn('phonePower', 'Restore phone', { cls: 'primary', d: { id: L.id, off: 0 } }));
       }
     }
@@ -7836,13 +8111,13 @@ if (typeof window !== 'undefined') {
       const d = L ? (L.deviceId ? E.device(L.deviceId) : null) : (E.device(el.dataset.dev) || null);
       if (!d) return toast('No phone is linked to this action.', 'bad');
       const c = L ? E.cust(L.customerId) : null;
-      const od = L ? E.overdueInstallments(L) : [];
+      const od = L ? E.missedInstallments(L) : [];
       const amt = od.reduce((s, i) => s + E.instOutstanding(L, i), 0);
       const days = od.length ? Math.max(...od.map(i => E.instState(L, i).daysPast)) : 0;
       const intro = '<p>IMEI <b>' + esc(d.imei) + '</b>' +
         (c ? ' · ' + esc(c.name) + (c.phone ? ' (' + esc(c.phone) + ')' : '') : '') +
         (L ? ' · ' + esc(L.id) : '') + '</p>' +
-        (off ? '<p>' + (od.length ? '<b>' + od.length + ' overdue installment' + (od.length > 1 ? 's' : '') + '</b> totaling ' + $m(amt) + ', up to ' + days + ' days past grace.' : 'No installment is past grace.') + '</p>' : '');
+        (off ? '<p>' + (od.length ? '<b>' + od.length + ' unpaid installment' + (od.length > 1 ? 's' : '') + '</b> totaling ' + $m(amt) + ', up to ' + days + ' days past due.' : 'No payment is missed.') + '</p>' : '');
       reasonForm(
         off ? 'Switch off phone' : 'Restore phone',
         'Reason (recorded in the audit log)',
@@ -8800,12 +9075,12 @@ if (typeof window !== 'undefined') {
       if (!E.s.products.length) return toast('Add a phone in Catalogue before importing stock.', 'bad');
       openForm({
         title: 'Import phones',
-        intro: 'Upload a CSV/TXT file or paste rows from a stock sheet. All rows are checked first; valid phones are registered into stock together, and any invalid row is listed with its line number before anything is imported.',
+        intro: 'Upload a CSV, TXT, or PDF file or paste rows from a stock sheet. PDFs must contain selectable text (scanned images are not supported). All rows are checked first; valid phones are registered into stock together, and any invalid row is listed with its line number before anything is imported.',
         submit: 'Import phones',
         fields: [
           { n: 'p', l: 'Default model', t: 'select', o: E.s.products.map(p => [p.id, prodName(p.id)]), h: 'Used when a row does not include a model.' },
           { n: 'c', l: 'Default condition', t: 'select', o: ['New', 'Refurbished', 'Returned'].map(x => [x, x]) },
-          { n: 'file', l: 'Spreadsheet file (CSV or TXT)', t: 'fileText', target: 'rows', accept: '.csv,.txt,text/csv,text/plain', h: 'Optional. The file contents load below, and you can edit them before importing.' },
+          { n: 'file', l: 'Stock file (CSV, TXT or PDF)', t: 'fileText', target: 'rows', accept: '.csv,.txt,.pdf,text/csv,text/plain,application/pdf', h: 'Optional. CSV, TXT, and text-based PDF files load below, and you can edit them before importing.' },
           { n: 'rows', l: 'Phones to import', t: 'textarea', p: 'IMEI, Model, Condition\n356345100177814, Samsung Galaxy 265, New\n356345100177822', h: 'One phone per line. IMEI is required. Model can be a product code or model name; condition defaults to the selected condition. Header row is optional.' }
         ],
         onSubmit: v => {
@@ -9032,8 +9307,7 @@ if (typeof window !== 'undefined') {
   render();
   setInterval(showTime, 1000);
 })();
-
-  </script>
+</script>
   <script>
   (function(){ var p=document.getElementById('bootPanel'); if(p) p.hidden=true; })();
   </script>

@@ -594,6 +594,22 @@ function runAllTests() {
     assert(e.s.perms['device.switchOff'].includes('Product Admin'), 'Product Admin should receive the migrated permission');
   });
 
+  add('TC-052', 'Missed payment is flagged and switch-off is allowed on the due date', () => {
+    const e = seedEngine();
+    const { lease, device } = createActivatedLease(e);
+    const due = lease.installments[0].due;
+    e.advanceTo(D.addDays(due, -1));
+    assert(e.missedInstallments(lease).length === 0, 'No installment should be missed before the due date');
+    assert(!e.leaseStatus(lease).flags.includes('Payment Missed'), 'Payment Missed flag should not appear before the due date');
+    expectError(() => e.as('Product Admin', () => e.setPhonePower(lease.id, true, 'Not due yet')), 'Switch-off should be blocked before the due date');
+    e.advanceTo(due);
+    assert(e.missedInstallments(lease).length === 1, 'The unpaid installment should be flagged on its due date');
+    assert(e.leaseStatus(lease).flags.includes('Payment Missed'), 'Payment Missed flag should appear on the due date');
+    const power = e.as('Product Admin', () => e.setPhonePower(lease.id, true, 'Installment not paid on due date'));
+    assert(power.command === 'POWER_OFF' && e.device(device.id).power.off === true, 'Switch-off should be allowed as soon as the installment is missed');
+    assert(e.s.audit.some(item => item.action === 'PHONE POWER' && /POWER_OFF/.test(item.detail)), 'The switch-off should be audited');
+  });
+
   add('TC-049', 'Inventory import registers multiple phones in one action', () => {
     const e = seedEngine();
     const first = makeImei('35634510017781'), second = makeImei('35634510017782');
