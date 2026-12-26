@@ -1523,6 +1523,7 @@ dialog form.form-grid > .row {
   border-radius: 8px;
   margin-bottom: 12px;
   font-size: 14px;
+  white-space: pre-line;
 }
 #toast {
   position: fixed;
