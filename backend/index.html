@@ -5477,6 +5477,7 @@ if (typeof window !== 'undefined') {
           E.s.updatedAt = data.updatedAt;
           saveLocalOnly();
         }
+        if (data && data.githubPublish === 'queued') scheduleGithubStatusToast();
       } catch (err) {
         // Simple cross-origin fallback for file:// pages where preflight/CORS may be restricted.
         await fetch(STATE_API, {
@@ -5488,6 +5489,29 @@ if (typeof window !== 'undefined') {
       }
     }).catch(e => console.warn('Could not sync state to server:', e));
     return syncChain;
+  }
+
+  let ghStatusNotified = null;
+  function scheduleGithubStatusToast() {
+    const statusUrl = STATE_API.replace(/\/api\/state$/, '/api/github/status');
+    let tries = 0;
+    const check = async () => {
+      if (++tries > 20) return;
+      try {
+        const resp = await fetch(statusUrl, { cache: 'no-store', headers: SYNC_HEADERS });
+        if (!resp.ok) return;
+        const st = await resp.json();
+        if (st.state === 'ok' || st.state === 'error') {
+          if (ghStatusNotified !== st.at) {
+            ghStatusNotified = st.at;
+            toast(st.state === 'ok' ? 'Captured data published to GitHub.' : 'GitHub push failed: ' + st.message, st.state === 'ok' ? '' : 'bad');
+          }
+          return;
+        }
+      } catch (e) { return; }
+      setTimeout(check, 1000);
+    };
+    setTimeout(check, 1200);
   }
 
   function scheduleServerSync() {
@@ -8367,7 +8391,7 @@ if (typeof window !== 'undefined') {
             }
           }
           ui.customerForApplication = customer.id;
-          return `Customer registered${kycPassed === null ? (kycUnavailable ? '; automated identity checks could not run, so the profile remains pending review.' : '.') : kycPassed ? ' and automated identity checks passed.' : '; automated identity checks flagged the profile for manual review.'}`;
+          return `Customer registered${kycPassed === null ? (kycUnavailable ? '; automated identity checks could not run, so the profile remains pending review.' : '.') : kycPassed ? ' and automated identity checks passed.' : '; automated identity checks flagged the profile for manual review.'}${STATE_API ? ' Captured data is being pushed to GitHub.' : ''}`;
         }
       });
     },

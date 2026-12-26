@@ -13,6 +13,8 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 package-lock.json
+!frontend/package-lock.json
+frontend/dist/
 
 # SQLite databases
 *.sqlite
@@ -45,3 +47,4 @@ logs/
 backend/data/seed-state.json
 backend/data/seed-state.*.json
 backend/data/attachments/
+backend/data/gh-pages-publish/

@@ -10,6 +10,7 @@ const path = require('path');
 const url = require('url');
 const crypto = require('crypto');
 const zlib = require('zlib');
+const { spawn } = require('child_process');
 
 // Load Spectrum Credit Core Modules
 const { ROLES, DEFAULT_PERMS } = require('./js/data');
@@ -69,6 +70,22 @@ function sendBuffer(req, res, statusCode, headers, buffer) {
 // In-memory audit log for server-side events
 const serverAuditLogs = [];
 const STATE_FILE = path.join(__dirname, 'data', 'seed-state.json');
+
+// Auto-publish captured state to GitHub Pages via the Python publisher.
+let publishTimer = null;
+function scheduleGithubPublish() {
+  if (process.env.DISABLE_GITHUB_PUBLISH === '1') return;
+  clearTimeout(publishTimer);
+  publishTimer = setTimeout(() => {
+    publishTimer = null;
+    try {
+      const child = spawn('python3', [path.join(__dirname, 'github_publish.py')], { detached: true, stdio: 'ignore' });
+      child.unref();
+    } catch (err) {
+      console.error('Could not start GitHub publisher:', err.message);
+    }
+  }, 1500);
+}
 
 function readSharedState() {
   try {
@@ -320,6 +337,7 @@ const server = http.createServer(async (req, res) => {
         }
         state.updatedAt = new Date().toISOString();
         writeSharedState(state);
+        scheduleGithubPublish();
         try { res.setHeader('ETag', entityTag(fs.statSync(STATE_FILE))); } catch (err) {}
         return jsonResponse(res, 200, {
           success: true,
