@@ -40,7 +40,7 @@ class Engine {
     out.receipts = out.receipts && typeof out.receipts === 'object' ? out.receipts : {};
     out.sim = Object.assign({}, base.sim, out.sim && typeof out.sim === 'object' ? out.sim : {});
     ['products', 'pricings', 'customers', 'apps', 'devices', 'leases', 'payments',
-      'events', 'ledger', 'tasks', 'notifs', 'adjustments', 'disputes', 'audit'].forEach(k => {
+      'events', 'ledger', 'tasks', 'notifs', 'adjustments', 'disputes', 'audit', 'deviceRequests'].forEach(k => {
       if (!Array.isArray(out[k])) out[k] = [];
     });
     out.v = 3;
@@ -93,6 +93,7 @@ class Engine {
       notifs: [],
       adjustments: [],
       disputes: [],
+      deviceRequests: [],
       audit: [],
       receipts: {},
       sim: { providerDown: false, failNextPost: false }
@@ -497,6 +498,92 @@ class Engine {
     }
     this.devEvent(d, `${on ? 'Quarantined' : 'Released from quarantine'}: ${reason || 'no reason given'}`);
     this.log('DEVICE', d.id, `${on ? 'Quarantined' : 'Released'}: ${reason || 'no reason given'}`);
+  }
+
+  /* ---------- device financing status & approved restriction control ---------- */
+  financingStatus(d) {
+    const L = this.s.leases.find(x => x.deviceId === d.id);
+    if (L) {
+      if (L.closed || L.ownershipTransferred) return 'Paid Off';
+      if (this.missedInstallments(L).length) return 'In Arrears';
+      if (L.activationDate) return 'Financed';
+    }
+    if (d.applicationId) return 'Pending Financing';
+    return 'Unfinanced';
+  }
+
+  requestDeviceRestriction(deviceId, kind, reason) {
+    this.need('device.restrict.request');
+    if (!['RESTRICT', 'UNLOCK'].includes(kind)) this.fail('Invalid device control request.');
+    const d = this.device(deviceId);
+    const L = this.s.leases.find(x => x.deviceId === d.id);
+    if (!L) this.fail('Only a phone linked to a lease can be restricted or unlocked.');
+    const off = !!(d.power && d.power.off);
+    if (kind === 'RESTRICT') {
+      if (!this.missedInstallments(L).length) this.fail('A restriction can only be requested when an installment is unpaid on or after its due date.');
+      if (off) this.fail('This phone is already restricted.');
+    } else if (!off) {
+      this.fail('This phone is not restricted.');
+    }
+    if (this.s.deviceRequests.some(r => r.deviceId === d.id && r.status === 'Pending approval')) {
+      this.fail('A device control request is already awaiting approval for this phone.');
+    }
+    const req = {
+      id: this.id('DRQ'), deviceId: d.id, imei: d.imei, leaseId: L.id, customerId: L.customerId,
+      kind, status: 'Pending approval', financingStatus: this.financingStatus(d),
+      reason: String(reason || '').trim() || (kind === 'RESTRICT' ? 'Installment unpaid after due date' : 'Arrears cleared'),
+      requestedBy: this.role, requestedAt: this.s.date, requestedTs: new Date().toISOString(),
+      decidedBy: null, decidedAt: null, decidedTs: null, decisionNote: '', command: null
+    };
+    this.s.deviceRequests.push(req);
+    this.log('DEVICE REQUEST', req.id, `${kind} requested for ${d.imei} (${L.id}) by ${this.role}: ${req.reason}`, 'WARN');
+    return req;
+  }
+
+  approveDeviceRestriction(requestId, decision, note) {
+    this.need('device.restrict.approve');
+    const req = this.get('deviceRequests', requestId, 'Device control request');
+    if (req.status !== 'Pending approval') this.fail('This request has already been decided.');
+    if (req.requestedBy === this.role) this.fail('Segregation of duties: a different authorized approver must decide this request.');
+    if (!['Approve', 'Reject'].includes(decision)) this.fail('Decision must be Approve or Reject.');
+    const d = this.device(req.deviceId);
+    const L = this.lease(req.leaseId);
+    req.decidedBy = this.role;
+    req.decidedAt = this.s.date;
+    req.decidedTs = new Date().toISOString();
+    req.decisionNote = String(note || '').trim();
+    if (decision === 'Reject') {
+      req.status = 'Rejected';
+      this.log('DEVICE REQUEST', req.id, `${req.kind} rejected for ${d.imei} by ${this.role}: ${req.decisionNote || 'No reason given'}`, 'WARN');
+      return req;
+    }
+    const off = !!(d.power && d.power.off);
+    const wantOff = req.kind === 'RESTRICT';
+    if (wantOff) {
+      if (!this.missedInstallments(L).length) this.fail('Cannot approve restriction: no installment is currently unpaid.');
+      if (off) this.fail('Cannot approve restriction: phone is already restricted.');
+    } else if (!off) {
+      this.fail('Cannot approve unlock: phone is not restricted.');
+    }
+    const power = {
+      off: wantOff,
+      command: wantOff ? 'POWER_OFF' : 'POWER_ON',
+      at: new Date().toISOString(),
+      date: this.s.date,
+      by: this.role,
+      onBehalfOf: req.requestedBy,
+      requestId: req.id,
+      leaseId: L.id,
+      customerId: L.customerId,
+      imei: d.imei,
+      reason: req.reason
+    };
+    d.power = power;
+    req.status = 'Approved';
+    req.command = power.command;
+    this.devEvent(d, `${wantOff ? 'Restricted' : 'Unlocked'} after approval (${req.id}): ${req.reason}`);
+    this.log('DEVICE RESTRICTION', req.id, `${power.command} approved by ${this.role} (requested by ${req.requestedBy}) for ${d.imei}, ${this.cust(L.customerId).name}: ${req.reason}`, wantOff ? 'WARN' : 'INFO');
+    return req;
   }
 
   /* ---------- remote phone power control ---------- */

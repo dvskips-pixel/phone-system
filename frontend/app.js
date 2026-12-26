@@ -746,10 +746,10 @@
   }
 
   const TONE = {
-    ok: ['Paid', 'Active', 'Approved', 'Activated', 'Success', 'Verified', 'Customer-Owned', 'Closed', 'Processed', 'Sent', 'Matched', 'Pass', 'Resolved', 'Issued', 'Fully Paid', 'Signed', 'Deposit Received'],
+    ok: ['Paid', 'Active', 'Approved', 'Activated', 'Success', 'Verified', 'Customer-Owned', 'Closed', 'Processed', 'Sent', 'Matched', 'Pass', 'Resolved', 'Issued', 'Fully Paid', 'Signed', 'Deposit Received', 'Paid Off', 'Unlocked'],
     warn: ['Due', 'Grace Period', 'Pending', 'Partially Paid', 'Under Review', 'Submitted', 'Deposit Pending', 'Agreement Pending', 'Reserved', 'Ready for Handover', 'Promised', 'Open', 'Retry queued', 'Pending approval', 'Refer', 'Quarantined', 'More Information Required', 'Settlement Pending', 'Ownership Transfer Pending', 'Pending Activation', 'Received', 'Escalated', 'On Hold', 'Awaiting', 'Awaiting signatures'],
-    bad: ['Overdue', 'Rejected', 'Failed', 'Collections', 'Disputed', 'Terminated', 'Cancelled', 'Expired', 'Unmatched', 'Declined', 'Reversed', 'Initiation Failed', 'Needs review', 'Switched Off', 'Payment Missed'],
-    info: ['Draft', 'Duplicate', 'Suppressed', 'Inactive', 'Superseded', 'Locked']
+    bad: ['Overdue', 'Rejected', 'Failed', 'Collections', 'Disputed', 'Terminated', 'Cancelled', 'Expired', 'Unmatched', 'Declined', 'Reversed', 'Initiation Failed', 'Needs review', 'Switched Off', 'Payment Missed', 'In Arrears', 'Restricted'],
+    info: ['Draft', 'Duplicate', 'Suppressed', 'Inactive', 'Superseded', 'Locked', 'Financed', 'Unfinanced']
   };
 
   const chip = s => {
@@ -1731,6 +1731,20 @@
           return `<tr><td><button class="link" data-act="openLease" data-id="${esc(L.id)}">${esc(custName(L.customerId))}</button><br><span class="muted small">${esc(L.id)} · ${esc(E.cust(L.customerId).phone || '')}</span></td><td>${d ? '<b>' + esc(d.imei) + '</b>' + (isOff ? '<br><span class="muted small">' + esc(d.power.by) + ', ' + fd(d.power.date) + '</span>' : '') : '<span class="muted">None</span>'}</td><td class="r"><b>${$m(amt)}</b><br><span class="muted small">${days} day${days === 1 ? '' : 's'} past due</span></td><td>${chip(instStatus)}</td><td>${state}</td><td>${action}</td></tr>`;
         }).join('') + '</tbody></table></div>'
       : '<div class="audit-empty">No payment is missed. The switch-off button appears as soon as an installment is unpaid on or after its due date.</div>';
+    const deviceRequestsHtml = (E.s.deviceRequests || []).slice().reverse().length
+      ? '<div class="scroll"><table class="t"><thead><tr><th>Request</th><th>IMEI / financing</th><th>Requested by</th><th>Reason</th><th>Status</th><th>Review</th></tr></thead><tbody>' +
+        (E.s.deviceRequests || []).slice().reverse().map(r => {
+          const canReview = E.can('device.restrict.approve') && E.role !== r.requestedBy && r.status === 'Pending approval';
+          return '<tr><td><b>' + esc(r.kind === 'RESTRICT' ? 'Restriction' : 'Unlock') + '</b><br><span class="muted small">' + esc(r.id) + '</span></td><td>' + esc(r.imei) + '<br>' + chip(r.financingStatus || E.financingStatus(E.device(r.deviceId))) + '</td><td>' + esc(r.requestedBy) + '<br><span class="muted small">' + fd(r.requestedAt) + '</span></td><td>' + esc(r.reason) + (r.decisionNote ? '<br><span class="muted small">' + esc(r.decidedBy) + ': ' + esc(r.decisionNote) + '</span>' : '') + '</td><td>' + chip(r.status) + (r.command ? '<br><span class="muted small">' + esc(r.command) + '</span>' : '') + '</td><td>' +
+            (canReview ? btn('deviceRestrictionReview', 'Approve', { sm: 1, cls: 'primary', d: { id: r.id, decision: 'Approve' } }) + btn('deviceRestrictionReview', 'Reject', { sm: 1, d: { id: r.id, decision: 'Reject' } }) : '') +
+            '</td></tr>';
+        }).join('') + '</tbody></table></div>'
+      : '<div class="audit-empty">No restriction or unlock requests have been raised yet. Requests are approved by a separate checker before the command is sent.</div>';
+    const finCounts = ['Unfinanced', 'Pending Financing', 'Financed', 'In Arrears', 'Paid Off'];
+    const finHtml = '<div class="row" style="gap:8px;flex-wrap:wrap;margin:6px 0 12px">' + finCounts.map(status => chip(status) + ' <b>' + E.s.devices.filter(d => E.financingStatus(d) === status).length + '</b>').join('') + '</div>' +
+      (E.s.devices.length ? '<div class="scroll"><table class="t"><thead><tr><th>IMEI</th><th>Model</th><th>Financing status</th><th>Restriction</th></tr></thead><tbody>' +
+        E.s.devices.slice().reverse().map(d => '<tr><td><b>' + esc(d.imei) + '</b></td><td>' + esc(prodName(d.productId)) + '</td><td>' + chip(E.financingStatus(d)) + '</td><td>' + (d.power && d.power.off ? chip('Switched Off') : chip('Unlocked')) + '</td></tr>').join('') +
+        '</tbody></table></div>' : '<div class="audit-empty">No phones registered yet.</div>');
     const offHtml = switchedOff.length
       ? '<div class="scroll"><table class="t"><thead><tr><th>IMEI</th><th>Customer / lease</th><th>Switched off by</th><th>Reason</th><th></th></tr></thead><tbody>' +
         switchedOff.map(d => {
@@ -1756,6 +1770,10 @@
         [
           { title: 'Missed payments — switch off phone', label: 'Device control', html: missedHtml },
           { title: 'Phones switched off', label: 'Remote state', html: offHtml }
+        ],
+        [
+          { title: 'Device restriction approvals', label: 'Maker-checker', html: deviceRequestsHtml },
+          { title: 'Device financing status', label: 'Device management', html: finHtml }
         ],
         [
           {
@@ -2666,6 +2684,13 @@
         submittedBy: request.requestedBy, submittedAt: request.requestedAt, status: request.status, decidedBy: request.decidedBy,
         reviewAct: 'staffApprovalReview', canReview: E.can('adjust.approve')
       })),
+      ...(E.s.deviceRequests || []).map(request => ({
+        id: request.id, kind: 'device',
+        typeLabel: request.kind === 'RESTRICT' ? 'Device restriction' : 'Device unlock',
+        summary: `${request.imei} · ${request.leaseId} · ${request.reason}`,
+        submittedBy: request.requestedBy, submittedAt: request.requestedAt, status: request.status, decidedBy: request.decidedBy,
+        reviewAct: 'deviceRestrictionReview', canReview: E.can('device.restrict.approve') && E.role !== request.requestedBy
+      })),
       ...(E.s.staffChangeRequests || []).map(request => ({
         id: request.id, kind: 'staff',
         typeLabel: ({
@@ -2678,9 +2703,9 @@
       }))
     ].sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''));
     const pending = approvals.filter(request => request.status === 'Pending approval');
-    const rows = approvals.map(request => `<tr><td><b>${request.kind === 'staff' ? esc(request.typeLabel) : 'Finance adjustment'}</b><br>${esc(request.summary)}</td><td>${esc(request.submittedBy)}</td><td>${fd(request.submittedAt)}</td><td>${chip(request.status)}${request.decidedBy ? `<br><span class="muted small">Checked by ${esc(request.decidedBy)}</span>` : ''}</td><td>${request.status === 'Pending approval' && request.canReview ? btn(request.reviewAct, 'Review', { sm: 1, d: { id: request.id } }) : ''}</td></tr>`).join('');
+    const rows = approvals.map(request => `<tr><td><b>${request.typeLabel || (request.kind === 'staff' ? esc(request.typeLabel) : 'Finance adjustment')}</b><br>${esc(request.summary)}</td><td>${esc(request.submittedBy)}</td><td>${fd(request.submittedAt)}</td><td>${chip(request.status)}${request.decidedBy ? `<br><span class="muted small">Checked by ${esc(request.decidedBy)}</span>` : ''}</td><td>${request.status === 'Pending approval' && request.canReview ? btn(request.reviewAct, 'Review', { sm: 1, d: { id: request.id } }) : ''}</td></tr>`).join('');
     const inaccessible = pending.some(request => !request.canReview);
-    return `<div class="panel flat scroll" style="margin-top:20px"><div class="ph"><div><h2>Maker-checker approvals</h2><p class="muted small" style="margin:4px 0 0">Staff additions, assignments and deletions need a different checker. Finance adjustments also require separate approval.</p></div><span class="chip ${pending.length ? 'warn' : 'ok'}">${pending.length} Pending</span></div><table class="t"><thead><tr><th>Requested change</th><th>Submitted by</th><th>Submitted</th><th>Status</th><th>Review</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="empty">No approval requests yet.</td></tr>'}</tbody></table>${inaccessible ? `<p class="muted small" style="margin:10px 0 0">Some requests need another reviewer role. Staff changes are reviewed by a Senior Approver; finance adjustments are reviewed by an authorized Finance Approver or Super Admin.</p>` : ''}</div>`;
+    return `<div class="panel flat scroll" style="margin-top:20px"><div class="ph"><div><h2>Maker-checker approvals</h2><p class="muted small" style="margin:4px 0 0">Staff changes, finance adjustments and device restriction/unlock requests need a different authorized checker.</p></div><span class="chip ${pending.length ? 'warn' : 'ok'}">${pending.length} Pending</span></div><table class="t"><thead><tr><th>Requested change</th><th>Submitted by</th><th>Submitted</th><th>Status</th><th>Review</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="empty">No approval requests yet.</td></tr>'}</tbody></table>${inaccessible ? `<p class="muted small" style="margin:10px 0 0">Some requests need another reviewer role. Device restrictions and unlocks are approved by a Senior Approver or Super Admin who did not make the request.</p>` : ''}</div>`;
   }
 
   function leaseChips(L) {
@@ -2736,6 +2761,11 @@
         const isOff = !!(d.power && d.power.off);
         if (!isOff && E.missedInstallments(L).length) act.push(btn('phonePower', 'Switch off phone', { cls: 'danger', d: { id: L.id, off: 1 } }));
         if (isOff) act.push(btn('phonePower', 'Restore phone', { cls: 'primary', d: { id: L.id, off: 0 } }));
+        if (E.can('device.restrict.request')) {
+          const pendingReq = (E.s.deviceRequests || []).find(r => r.deviceId === d.id && r.status === 'Pending approval');
+          if (!pendingReq && !isOff && E.financingStatus(d) === 'In Arrears') act.push(btn('deviceRestrictionRequest', 'Request approved restriction', { d: { dev: d.id, kind: 'RESTRICT' } }));
+          if (!pendingReq && isOff) act.push(btn('deviceRestrictionRequest', 'Request approved unlock', { d: { dev: d.id, kind: 'UNLOCK' } }));
+        }
       }
     }
     const pays = E.s.payments.filter(p => p.leaseId === L.id).slice().reverse(),
@@ -2748,7 +2778,7 @@
     <div class="ph" style="margin-top:8px">
       <div>
         <h1>${L.id}: ${esc(c.name)}</h1>
-        <div class="row">${leaseChips(L)}${L.deviceId && E.device(L.deviceId).power?.off ? chip('Switched Off') : ''}<span class="muted">${esc(prodName(L.terms.productId))}${L.handover ? ', IMEI ' + L.handover.imei : ''}</span></div>
+        <div class="row">${leaseChips(L)}${L.deviceId ? chip(E.financingStatus(E.device(L.deviceId))) + (E.device(L.deviceId).power?.off ? chip('Switched Off') : '') : ''}<span class="muted">${esc(prodName(L.terms.productId))}${L.handover ? ', IMEI ' + L.handover.imei : ''}</span></div>
       </div>
       <button class="link" data-act="openApp" data-id="${a.id}">View application ${a.ref}</button>
     </div>
@@ -2832,16 +2862,27 @@
       const a = d.applicationId && E.app(d.applicationId),
         L = E.s.leases.find(l => l.deviceId === d.id),
         heldBy = L ? custName(L.customerId) : a ? a.ref : '';
+      const fin = E.financingStatus(d);
       return (ui.inventoryFilter === 'All' || d.status === ui.inventoryFilter) &&
-        (!query || [d.imei, prodName(d.productId), d.condition, d.status, heldBy].some(value => String(value || '').toLowerCase().includes(query)));
+        (!query || [d.imei, prodName(d.productId), d.condition, d.status, fin, heldBy].some(value => String(value || '').toLowerCase().includes(query)));
     });
     return `<div class="ph"><div><h1>Inventory</h1><p class="lede" style="margin:0">Every handset is tracked by IMEI. A phone is Customer-Owned only after the lease completes.</p></div><div class="row">${btn('importDevices', 'Import phones', { off: !E.can('device.manage') })}${btn('newDevice', 'Register phone', { cls: 'primary', off: !E.can('device.manage') })}</div></div>
     <div class="row" style="margin:14px 0;gap:10px;flex-wrap:wrap"><input id="inventorySearch" type="search" value="${esc(ui.inventoryQuery)}" placeholder="Search IMEI, model, condition or status" aria-label="Search inventory" style="width:min(100%,360px)">${btn('inventorySearch', 'Search', { cls: 'primary' })}<label class="muted small">Filter by status <select data-act="inventoryFilter" style="width:auto;margin-left:6px">${statuses.map(status => `<option ${status === ui.inventoryFilter ? 'selected' : ''}>${esc(status)}</option>`).join('')}</select></label></div>
-    <div class="panel flat scroll"><table class="t"><thead><tr><th>IMEI</th><th>Model</th><th>Condition</th><th>Status</th><th>Held by</th><th></th></tr></thead><tbody>${dv.map(d => {
+    <div class="panel flat scroll"><table class="t"><thead><tr><th>IMEI</th><th>Model</th><th>Condition</th><th>Status</th><th>Financing status</th><th>Held by</th><th>Restriction / actions</th></tr></thead><tbody>${dv.map(d => {
       const a = d.applicationId && E.app(d.applicationId);
       const L = E.s.leases.find(l => l.deviceId === d.id);
-      return `<tr><td><b>${d.imei}</b></td><td>${esc(prodName(d.productId))}</td><td>${d.condition}</td><td>${chip(d.status)}</td><td>${L ? `<button class="link" data-act="openLease" data-id="${L.id}">${esc(custName(L.customerId))}</button>` : a ? `<button class="link" data-act="openApp" data-id="${a.id}">${a.ref}</button>` : ''}</td><td>${E.can('device.manage') && d.status === 'In Stock' ? btn('quarantine', 'Quarantine', { sm: 1, d: { id: d.id, on: 1 } }) : ''}${E.can('device.manage') && d.status === 'Quarantined' ? btn('quarantine', 'Release', { sm: 1, d: { id: d.id, on: 0 } }) : ''}</td></tr>`;
-    }).join('') || '<tr><td colspan="6" class="empty">No inventory matches your search and filter.</td></tr>'}</tbody></table></div>`;
+      const fin = E.financingStatus(d);
+      const off = !!(d.power && d.power.off);
+      const pending = (E.s.deviceRequests || []).find(r => r.deviceId === d.id && r.status === 'Pending approval');
+      let control = off ? chip('Switched Off') : chip('Unlocked');
+      if (pending) control += '<br><span class="muted small">' + esc(pending.kind === 'RESTRICT' ? 'Restriction' : 'Unlock') + ' pending approval</span>';
+      else if (E.can('device.restrict.request') && L && !L.closed) {
+        if (!off && fin === 'In Arrears') control += '<br>' + btn('deviceRestrictionRequest', 'Request restriction', { sm: 1, d: { id: d.id, kind: 'RESTRICT' } });
+        if (off) control += '<br>' + btn('deviceRestrictionRequest', 'Request unlock', { sm: 1, d: { id: d.id, kind: 'UNLOCK' } });
+      }
+      const stockAction = E.can('device.manage') && d.status === 'In Stock' ? btn('quarantine', 'Quarantine', { sm: 1, d: { id: d.id, on: 1 } }) : E.can('device.manage') && d.status === 'Quarantined' ? btn('quarantine', 'Release', { sm: 1, d: { id: d.id, on: 0 } }) : '';
+      return `<tr><td><b>${d.imei}</b></td><td>${esc(prodName(d.productId))}</td><td>${d.condition}</td><td>${chip(d.status)}</td><td>${chip(fin)}</td><td>${L ? `<button class="link" data-act="openLease" data-id="${L.id}">${esc(custName(L.customerId))}</button>` : a ? `<button class="link" data-act="openApp" data-id="${a.id}">${a.ref}</button>` : ''}</td><td>${control}${stockAction ? '<br>' + stockAction : ''}</td></tr>`;
+    }).join('') || '<tr><td colspan="7" class="empty">No inventory matches your search and filter.</td></tr>'}</tbody></table></div>`;
   }
 
   function vStaff() {
@@ -2934,6 +2975,53 @@
       } catch (error) {
         toast(`Could not open the attachment: ${error.message}`, 'bad');
       }
+    },
+    deviceRestrictionRequest(el) {
+      const kind = el.dataset.kind;
+      const d = E.device(el.dataset.dev);
+      const L = E.s.leases.find(x => x.deviceId === d.id);
+      const title = kind === 'RESTRICT' ? 'Request approved phone restriction' : 'Request approved phone unlock';
+      reasonForm(
+        title,
+        'Reason (recorded in the approval queue)',
+        'Submit for approval',
+        reason => {
+          try {
+            const req = E.requestDeviceRestriction(d.id, kind, reason);
+            save();
+            render();
+            toast(`${kind === 'RESTRICT' ? 'Restriction' : 'Unlock'} request ${req.id} submitted for approval.`);
+          } catch (error) {
+            toast(error.message, 'bad');
+            render();
+          }
+        },
+        `<p>IMEI <b>${esc(d.imei)}</b> · ${esc(custName(L.customerId))} (${esc(L.id)}) · financing status ${esc(E.financingStatus(d))}.</p><p>A Senior Approver or Super Admin (other than you) must approve this request before the command is issued.</p>`
+      );
+    },
+    deviceRestrictionReview(el) {
+      const req = E.get('deviceRequests', el.dataset.id, 'Device control request');
+      const decision = el.dataset.decision;
+      const title = `${decision === 'Approve' ? 'Approve' : 'Reject'} ${req.kind === 'RESTRICT' ? 'restriction' : 'unlock'} request`;
+      reasonForm(
+        title,
+        decision === 'Approve' ? 'Approval note (optional)' : 'Reason for rejection',
+        title,
+        note => {
+          try {
+            const result = E.approveDeviceRestriction(req.id, decision, note);
+            save();
+            render();
+            toast(decision === 'Approve'
+              ? `${result.command || 'Decision'} approved for IMEI ${result.imei}.`
+              : `Request ${result.id} rejected.`, decision === 'Approve' ? '' : 'bad');
+          } catch (error) {
+            toast(error.message, 'bad');
+            render();
+          }
+        },
+        `<p><b>${esc(req.id)}</b> · IMEI ${esc(req.imei)} · ${esc(req.leaseId)} · ${esc(req.financingStatus || '')}</p><p>Requested by ${esc(req.requestedBy)} on ${fd(req.requestedAt)}: ${esc(req.reason)}</p><p>${decision === 'Approve' ? 'Approving issues the remote command and records it in device history and the audit log.' : 'Rejecting leaves the phone unchanged.'}</p>`
+      );
     },
     phonePower(el) {
       const off = el.dataset.off === '1';

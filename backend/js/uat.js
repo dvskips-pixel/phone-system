@@ -594,6 +594,63 @@ function runAllTests() {
     assert(e.s.perms['device.switchOff'].includes('Product Admin'), 'Product Admin should receive the migrated permission');
   });
 
+  add('TC-053', 'Device financing status follows the lease lifecycle', () => {
+    const e = seedEngine();
+    const { device, lease } = createActivatedLease(e);
+    assert(e.financingStatus(device) === 'Financed', 'A handed-over active lease should be Financed');
+    e.s.date = D.addDays(lease.installments[0].due, 1);
+    assert(e.financingStatus(device) === 'In Arrears', 'An unpaid installment should move the phone to In Arrears');
+    lease.closed = true;
+    assert(e.financingStatus(device) === 'Paid Off', 'A closed lease should show Paid Off');
+    const fresh = seedEngine();
+    const stock = fresh.as('Inventory Officer', () => fresh.registerDevice({ productId: 'TEC-SP20-256', imei: makeImei('35634510017788'), condition: 'New' }));
+    assert(fresh.financingStatus(stock) === 'Unfinanced', 'Unallocated stock should show Unfinanced');
+    const second = createApplicant(fresh, { customer: { idNo: '33445597', phone: '0712345682' } });
+    fresh.as('Customer', () => fresh.acceptAgreement(second.app.id, { acknowledged: true, signature: 'Grace Wanjiku' }));
+    fresh.as('Approver', () => fresh.authorizeAgreement(second.app.id));
+    fresh.as('Inventory Officer', () => fresh.reserveDevice(second.app.id, stock.id));
+    assert(fresh.financingStatus(stock) === 'Pending Financing', 'A reserved phone should show Pending Financing');
+  });
+
+  add('TC-054', 'Device restriction requires approval and follows maker-checker rules', () => {
+    const e = seedEngine();
+    const { lease, device } = createActivatedLease(e);
+    expectError(() => e.as('Product Admin', () => e.requestDeviceRestriction(device.id, 'RESTRICT', 'Too early')), 'Restriction should be blocked while payments are current');
+    e.advanceTo(D.addDays(lease.installments[0].due, 1));
+    expectError(() => e.as('Sales Agent', () => e.requestDeviceRestriction(device.id, 'RESTRICT', 'Not a maker role')), 'Sales Agent cannot raise a device restriction request');
+    const req = e.as('Product Admin', () => e.requestDeviceRestriction(device.id, 'RESTRICT', 'Installment unpaid'));
+    assert(req.status === 'Pending approval' && req.kind === 'RESTRICT', 'Restriction should enter the approval queue');
+    assert(req.financingStatus === 'In Arrears', 'The request should capture the financing status');
+    expectError(() => e.as('Product Admin', () => e.approveDeviceRestriction(req.id, 'Approve', 'Self approval')), 'Product Admin cannot approve device restrictions');
+    expectError(() => e.as('Product Admin', () => e.requestDeviceRestriction(device.id, 'RESTRICT', 'Duplicate')), 'Duplicate pending requests should be blocked');
+    const approved = e.as('Senior Approver', () => e.approveDeviceRestriction(req.id, 'Approve', 'Arrears confirmed'));
+    assert(approved.status === 'Approved' && approved.command === 'POWER_OFF', 'Approval should issue POWER_OFF');
+    assert(e.device(device.id).power.off === true && e.device(device.id).power.onBehalfOf === 'Product Admin', 'Device power state should record both maker and checker');
+    assert(e.s.audit.some(item => item.action === 'DEVICE RESTRICTION' && /POWER_OFF/.test(item.detail) && /Product Admin/.test(item.detail)), 'The audit log should record the approved restriction');
+    const selfReq = e.as('Super Admin', () => e.requestDeviceRestriction(device.id, 'UNLOCK', 'Super Admin request'));
+    expectError(() => e.as('Super Admin', () => e.approveDeviceRestriction(selfReq.id, 'Approve', 'Self approval')), 'A maker cannot approve their own device request');
+  });
+
+  add('TC-055', 'Approved unlock and rejection integrate with device restriction state', () => {
+    const e = seedEngine();
+    const { lease, device } = createActivatedLease(e);
+    e.advanceTo(D.addDays(lease.installments[0].due, 1));
+    const req = e.as('Product Admin', () => e.requestDeviceRestriction(device.id, 'RESTRICT', 'Unpaid installment'));
+    e.as('Senior Approver', () => e.approveDeviceRestriction(req.id, 'Approve', 'Confirmed'));
+    // Pay the arrears so the phone can be unlocked
+    e.as('Customer', () => e.initiateStk({ appId: lease.appId, purpose: 'installment', installmentId: lease.installments[0].id, phone: e.cust(lease.customerId).phone }));
+    const pendingStk = e.s.payments.filter(p => p.leaseId === lease.id && p.status === 'Pending').pop();
+    e.simPay(pendingStk.id);
+    assert(e.financingStatus(e.device(device.id)) === 'Financed', 'Clearing arrears should restore Financed status');
+    const unlock = e.as('Product Admin', () => e.requestDeviceRestriction(device.id, 'UNLOCK', 'Arrears settled'));
+    const rejected = e.as('Senior Approver', () => e.approveDeviceRestriction(unlock.id, 'Reject', 'Awaiting confirmation'));
+    assert(rejected.status === 'Rejected' && e.device(device.id).power.off === true, 'Rejection should leave the phone restricted');
+    const unlock2 = e.as('Product Admin', () => e.requestDeviceRestriction(device.id, 'UNLOCK', 'Payment verified'));
+    const approved = e.as('Senior Approver', () => e.approveDeviceRestriction(unlock2.id, 'Approve', 'Payment verified'));
+    assert(approved.command === 'POWER_ON' && e.device(device.id).power.off === false, 'Approving unlock should issue POWER_ON');
+    expectError(() => e.as('Senior Approver', () => e.approveDeviceRestriction(unlock.id, 'Approve', 'Again')), 'A decided request cannot be decided twice');
+  });
+
   add('TC-052', 'Missed payment is flagged and switch-off is allowed on the due date', () => {
     const e = seedEngine();
     const { lease, device } = createActivatedLease(e);
