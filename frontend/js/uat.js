@@ -594,6 +594,42 @@ function runAllTests() {
     assert(e.s.perms['device.switchOff'].includes('Product Admin'), 'Product Admin should receive the migrated permission');
   });
 
+  add('TC-049', 'Inventory import registers multiple phones in one action', () => {
+    const e = seedEngine();
+    const first = makeImei('35634510017781'), second = makeImei('35634510017782');
+    const result = e.as('Inventory Officer', () => e.importDevices([
+      { imei: first, productId: 'TEC-SP20-256', condition: 'New', line: 2 },
+      { imei: second, productId: 'TEC-SP20-256', condition: 'Refurbished', line: 3 }
+    ], { productId: 'TEC-SP20-256', condition: 'New' }));
+    assert(result.imported === 2 && e.s.devices.length === 2, 'Both phones should be registered into stock');
+    assert(e.s.devices[1].condition === 'Refurbished', 'Row condition should be preserved');
+    assert(e.s.audit.some(item => item.action === 'DEVICE IMPORT'), 'The import should be recorded in the audit log');
+  });
+
+  add('TC-050', 'Inventory import is cancelled when any row is invalid or duplicated', () => {
+    const e = seedEngine();
+    const existing = e.as('Inventory Officer', () => e.registerDevice({ productId: 'TEC-SP20-256', imei: makeImei('35634510017783'), condition: 'New' }));
+    const validNew = makeImei('35634510017784');
+    let message = '';
+    try {
+      e.as('Inventory Officer', () => e.importDevices([
+        { imei: validNew, productId: 'TEC-SP20-256', condition: 'New', line: 2 },
+        { imei: existing.imei, productId: 'TEC-SP20-256', condition: 'New', line: 3 },
+        { imei: '356345100177815', productId: 'TEC-SP20-256', condition: 'New', line: 4 }
+      ]));
+    } catch (error) {
+      message = error.message;
+    }
+    assert(/Line 3/.test(message) && /Line 4/.test(message), 'The error should list every invalid row with its line number');
+    assert(e.s.devices.length === 1, 'No partial import should be saved when any row fails');
+  });
+
+  add('TC-051', 'Inventory import requires the device management permission', () => {
+    const e = seedEngine();
+    expectError(() => e.as('Sales Agent', () => e.importDevices([{ imei: makeImei('35634510017785'), productId: 'TEC-SP20-256', line: 2 }])), 'Only authorized inventory roles should import phones');
+    assert(e.s.devices.length === 0, 'A denied import must not add devices');
+  });
+
   const passed = results.filter(r => r.passed).length;
   const failed = results.length - passed;
   return { passed, failed, total: results.length, results };

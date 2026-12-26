@@ -2,7 +2,7 @@
 
 An end-to-end device financing, leasing desk, and double-entry ledger management system built for Kenyan smartphone micro-leasing operations.
 
-[![Tests](https://img.shields.io/badge/UAT%20Tests-48%2F48%20Passing-brightgreen)](js/uat.js)
+[![Tests](https://img.shields.io/badge/UAT%20Tests-51%2F51%20Passing-brightgreen)](js/uat.js)
 [![Currency](https://img.shields.io/badge/Currency-KES%20(Integer%20Cents)-blue)](#financial-math--ledger-specifications)
 [![IMEI Check](https://img.shields.io/badge/IMEI-Luhn--15%20Verified-blue)](#luhn-15-check-digit-verification)
 [![M-PESA](https://img.shields.io/badge/M--PESA-Daraja%20STK%20%2B%20C2B-green)](#safaricom-m-pesa-daraja-integration)
@@ -196,7 +196,7 @@ flowchart TD
 
 ## 7. Automated UAT Test Cases
 
-The test suite covers 48 comprehensive acceptance test scenarios:
+The test suite covers 51 comprehensive acceptance test scenarios:
 
 | Category | Test IDs | Coverage Highlights |
 | :--- | :--- | :--- |
@@ -208,7 +208,7 @@ The test suite covers 48 comprehensive acceptance test scenarios:
 | **M-PESA & Payments** | `TC-029` - `TC-034` | STK Push payload structure, receipt uniqueness (idempotency), chronological installment allocation, overpayment handling |
 | **Ledger Postings** | `TC-035` - `TC-039` | Balanced debit/credit entries on deposit, activation, installment receipt, and authorized waivers |
 | **Ownership Transfer** | `TC-040` - `TC-044` | The 5-gate ownership transfer validation (balance, installment status, IMEI verification, dispute check, executed agreement) |
-| **Device Control** | `TC-045` - `TC-048` | Product Admin switch-off/restore on missed installments, role restrictions, audit trail, and saved-state permission migration |
+| **Device Control & Import** | `TC-045` - `TC-051` | Product Admin switch-off/restore on missed installments, role restrictions, audit trail, saved-state permission migration, and all-or-nothing bulk phone import |
 
 ---
 
@@ -224,7 +224,7 @@ npm start
 # Access the desk interface at:
 # http://127.0.0.1:3000
 
-# 2. Run the 48 automated UAT test cases
+# 2. Run the 51 automated UAT test cases
 npm test
 ```
 

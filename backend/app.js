@@ -795,7 +795,7 @@
       let inp;
       if (x.t === 'select') {
         inp = `<select id="${id}">${x.o.map(([v, l]) => `<option value="${esc(v)}" ${v === x.v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-      } else if (x.t === 'file') {
+      } else if (x.t === 'file' || x.t === 'fileText') {
         inp = `<input id="${id}" type="file" accept="${esc(x.accept || '.jpg,.jpeg,.png,.pdf')}" ${x.multiple ? 'multiple' : ''}>`;
       } else if (x.t === 'textarea') {
         inp = `<textarea id="${id}" placeholder="${esc(x.p || '')}">${esc(x.v || '')}</textarea>`;
@@ -858,6 +858,22 @@
         }
       });
     });
+    fields.filter(x => x.t === 'fileText').forEach(x => {
+      const input = d.querySelector(`#f_${x.n}`);
+      const target = d.querySelector(`#f_${x.target}`);
+      if (!input || !target) return;
+      input.addEventListener('change', async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        try {
+          target.value = await file.text();
+          d.querySelector('#ferr').replaceChildren();
+          target.dispatchEvent(new Event('input', { bubbles: true }));
+        } catch (e) {
+          d.querySelector('#ferr').innerHTML = `<div class="err">${esc(e.message || 'Could not read that file.')}</div>`;
+        }
+      });
+    });
     d.addEventListener('close', () => {
       previewUrls.forEach(url => URL.revokeObjectURL(url));
       previewUrls.clear();
@@ -891,7 +907,7 @@
       const v = {};
       fields.forEach(x => {
         const el = d.querySelector('#f_' + x.n);
-        if (x.t === 'section' || x.t === 'notice') return;
+        if (x.t === 'section' || x.t === 'notice' || x.t === 'fileText') return;
         v[x.n] = x.t === 'checkbox' ? el.checked : x.t === 'file' ? el.files[0] || null : el.value;
       });
       try {
@@ -961,6 +977,87 @@
       }
     };
     d.showModal();
+  }
+
+  function parsePhoneImport(text, defaultProductId, defaultCondition = 'New') {
+    const rawLines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
+    const lines = rawLines.map((raw, index) => ({ line: index + 1, text: raw.trim() }))
+      .filter(item => item.text && !item.text.startsWith('#'));
+    if (!lines.length) return { entries: [], errors: ['Add at least one phone row to import.'] };
+    const sample = lines[0].text;
+    const delimiter = sample.includes('\t') ? '\t' : sample.includes(';') && !sample.includes(',') ? ';' : sample.includes(',') ? ',' : null;
+    const splitLine = line => {
+      if (!delimiter) return [line.trim()];
+      const out = [];
+      let cur = '', quoted = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (quoted) {
+          if (ch === '"') {
+            if (line[i + 1] === '"') { cur += '"'; i++; } else quoted = false;
+          } else cur += ch;
+        } else if (ch === '"' && cur.trim() === '') { quoted = true; cur = ''; }
+        else if (ch === delimiter) { out.push(cur.trim()); cur = ''; }
+        else cur += ch;
+      }
+      out.push(cur.trim());
+      return out;
+    };
+    const rows = lines.map(item => ({ line: item.line, cells: splitLine(item.text) }));
+    const norm = value => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const productMatch = value => {
+      const v = norm(value);
+      if (!v) return null;
+      return E.s.products.find(p => norm(p.id) === v || norm(p.code) === v ||
+        norm(`${p.brand} ${p.model} ${p.storage}`) === v || norm(`${p.brand} ${p.model}`) === v ||
+        norm(`${p.model} ${p.storage}`) === v || norm(p.model) === v) || null;
+    };
+    const conditionMap = { new: 'New', 'brand new': 'New', sealed: 'New', refurbished: 'Refurbished', refurb: 'Refurbished', used: 'Refurbished', 'pre-owned': 'Refurbished', preowned: 'Refurbished', returned: 'Returned' };
+    const conditionValue = value => {
+      const v = norm(value);
+      if (!v) return '';
+      return conditionMap[v] || String(value).trim();
+    };
+    const conditionLike = value => Object.prototype.hasOwnProperty.call(conditionMap, norm(value));
+    const headerAliases = {
+      imei: ['imei', 'imeinumber', 'imei number', 'serial', 'serialno', 'serialnumber', 'serial number'],
+      model: ['model', 'product', 'phone', 'device', 'modelname', 'model name', 'productcode', 'product code', 'code'],
+      condition: ['condition', 'devicecondition', 'device condition', 'state']
+    };
+    const headerIndex = (cells, key) => cells.findIndex(cell => headerAliases[key].includes(norm(cell)));
+    let imeiIdx = 0, modelIdx = -1, condIdx = -1, start = 0;
+    const headerImei = headerIndex(rows[0].cells, 'imei');
+    if (headerImei >= 0) {
+      imeiIdx = headerImei;
+      modelIdx = headerIndex(rows[0].cells, 'model');
+      condIdx = headerIndex(rows[0].cells, 'condition');
+      start = 1;
+    } else if (rows[0].cells.length > 1) {
+      modelIdx = 1;
+      if (rows[0].cells.length > 2) condIdx = 2;
+    }
+    const entries = [], errors = [];
+    for (let i = start; i < rows.length; i++) {
+      const { line, cells } = rows[i];
+      const imei = String(cells[imeiIdx] || '').trim().replace(/^['"]/, '').replace(/[\s-]/g, '').replace(/\.0+$/, '');
+      let modelCell = modelIdx >= 0 ? String(cells[modelIdx] || '').trim() : '';
+      let condCell = condIdx >= 0 ? String(cells[condIdx] || '').trim() : '';
+      if (!imei) { errors.push(`Line ${line}: IMEI is missing.`); continue; }
+      if (modelCell && !productMatch(modelCell) && !condCell && conditionLike(modelCell)) {
+        condCell = modelCell;
+        modelCell = '';
+      }
+      let productId = defaultProductId || '';
+      if (modelCell) {
+        const product = productMatch(modelCell);
+        if (!product) { errors.push(`Line ${line}: Unknown model "${modelCell}". Use a model name or product code from Catalogue.`); continue; }
+        productId = product.id;
+      }
+      if (!productId) { errors.push(`Line ${line}: Model is missing. Select a default model or include a model column.`); continue; }
+      entries.push({ imei, productId, condition: conditionValue(condCell) || conditionValue(defaultCondition) || 'New', line });
+    }
+    if (!entries.length && !errors.length) errors.push('Add at least one phone row to import.');
+    return { entries, errors };
   }
 
   const reasonForm = (title, label, submit, fn, intro) =>
@@ -2456,7 +2553,7 @@
       return (ui.inventoryFilter === 'All' || d.status === ui.inventoryFilter) &&
         (!query || [d.imei, prodName(d.productId), d.condition, d.status, heldBy].some(value => String(value || '').toLowerCase().includes(query)));
     });
-    return `<div class="ph"><div><h1>Inventory</h1><p class="lede" style="margin:0">Every handset is tracked by IMEI. A phone is Customer-Owned only after the lease completes.</p></div>${btn('newDevice', 'Register phone', { cls: 'primary', off: !E.can('device.manage') })}</div>
+    return `<div class="ph"><div><h1>Inventory</h1><p class="lede" style="margin:0">Every handset is tracked by IMEI. A phone is Customer-Owned only after the lease completes.</p></div><div class="row">${btn('importDevices', 'Import phones', { off: !E.can('device.manage') })}${btn('newDevice', 'Register phone', { cls: 'primary', off: !E.can('device.manage') })}</div></div>
     <div class="row" style="margin:14px 0;gap:10px;flex-wrap:wrap"><input id="inventorySearch" type="search" value="${esc(ui.inventoryQuery)}" placeholder="Search IMEI, model, condition or status" aria-label="Search inventory" style="width:min(100%,360px)">${btn('inventorySearch', 'Search', { cls: 'primary' })}<label class="muted small">Filter by status <select data-act="inventoryFilter" style="width:auto;margin-left:6px">${statuses.map(status => `<option ${status === ui.inventoryFilter ? 'selected' : ''}>${esc(status)}</option>`).join('')}</select></label></div>
     <div class="panel flat scroll"><table class="t"><thead><tr><th>IMEI</th><th>Model</th><th>Condition</th><th>Status</th><th>Held by</th><th></th></tr></thead><tbody>${dv.map(d => {
       const a = d.applicationId && E.app(d.applicationId);
@@ -3519,6 +3616,30 @@
         onSubmit: v => {
           E.registerDevice({ imei: v.i.trim(), productId: v.p, condition: v.c });
           return 'Phone registered.';
+        }
+      });
+    },
+    importDevices() {
+      if (!E.s.products.length) return toast('Add a phone in Catalogue before importing stock.', 'bad');
+      openForm({
+        title: 'Import phones',
+        intro: 'Upload a CSV/TXT file or paste rows from a stock sheet. All rows are checked first; valid phones are registered into stock together, and any invalid row is listed with its line number before anything is imported.',
+        submit: 'Import phones',
+        fields: [
+          { n: 'p', l: 'Default model', t: 'select', o: E.s.products.map(p => [p.id, prodName(p.id)]), h: 'Used when a row does not include a model.' },
+          { n: 'c', l: 'Default condition', t: 'select', o: ['New', 'Refurbished', 'Returned'].map(x => [x, x]) },
+          { n: 'file', l: 'Spreadsheet file (CSV or TXT)', t: 'fileText', target: 'rows', accept: '.csv,.txt,text/csv,text/plain', h: 'Optional. The file contents load below, and you can edit them before importing.' },
+          { n: 'rows', l: 'Phones to import', t: 'textarea', p: 'IMEI, Model, Condition\n356345100177814, Samsung Galaxy 265, New\n356345100177822', h: 'One phone per line. IMEI is required. Model can be a product code or model name; condition defaults to the selected condition. Header row is optional.' }
+        ],
+        onSubmit: v => {
+          const parsed = parsePhoneImport(v.rows, v.p, v.c);
+          if (parsed.errors.length) {
+            const shown = parsed.errors.slice(0, 12).join('\n');
+            const more = parsed.errors.length > 12 ? `\n...and ${parsed.errors.length - 12} more row(s).` : '';
+            throw new Error(`Import cancelled. Fix these rows and try again:\n${shown}${more}`);
+          }
+          const result = E.importDevices(parsed.entries, { productId: v.p, condition: v.c });
+          return `${result.imported} phone${result.imported === 1 ? '' : 's'} imported into stock.`;
         }
       });
     },

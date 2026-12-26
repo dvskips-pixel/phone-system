@@ -433,6 +433,43 @@ class Engine {
     return v;
   }
 
+  importDevices(entries, defaults = {}) {
+    this.need('device.manage');
+    if (!Array.isArray(entries) || !entries.length) this.fail('Add at least one phone row to import.');
+    const seen = new Map();
+    const prepared = [];
+    const errors = [];
+    entries.forEach((entry, index) => {
+      const rowNo = entry && entry.line ? entry.line : index + 1;
+      try {
+        if (!entry || typeof entry !== 'object') this.fail('Row is not valid.');
+        const imei = String(entry.imei || '').trim().replace(/^['"]/, '').replace(/[\s-]/g, '').replace(/\.0+$/, '');
+        const productId = String(entry.productId || defaults.productId || '').trim();
+        const condition = String(entry.condition || defaults.condition || 'New').trim() || 'New';
+        if (!imei) this.fail('IMEI is missing.');
+        if (!productId) this.fail('Model is missing.');
+        this.product(productId);
+        if (!luhnOk(imei)) this.fail('IMEI must be 15 digits with a valid check digit.');
+        if (this.s.devices.some(x => x.imei === imei)) this.fail(`IMEI ${imei} is already registered.`);
+        if (seen.has(imei)) this.fail(`IMEI ${imei} is duplicated on line ${seen.get(imei)}.`);
+        seen.set(imei, rowNo);
+        prepared.push({ imei, productId, condition });
+      } catch (error) {
+        errors.push(`Line ${rowNo}: ${error.message}`);
+      }
+    });
+    if (errors.length) {
+      const shown = errors.slice(0, 12).join('\n');
+      const more = errors.length > 12 ? `\n...and ${errors.length - 12} more row(s).` : '';
+      this.fail(`Import cancelled. Fix these rows and try again:\n${shown}${more}`);
+    }
+    return this.atomic(() => {
+      const devices = prepared.map(row => this.registerDevice(row));
+      this.log('DEVICE IMPORT', `${devices.length} phones`, `Imported ${devices.length} phone(s) into stock`);
+      return { imported: devices.length, devices };
+    });
+  }
+
   devEvent(d, event) {
     (d.history = d.history || []).push({
       date: this.s.date,
