@@ -59,6 +59,10 @@
     "device.manage": [
       "Inventory Officer"
     ],
+    "device.switchOff": [
+      "Super Admin",
+      "Product Admin"
+    ],
     "handover": [
       "Inventory Officer"
     ],
@@ -136,7 +140,7 @@
     "ASN": 2,
     "POS": 9,
     "SCR": 1,
-    "AUD": 47,
+    "AUD": 48,
     "PRC": 1,
     "DEV": 4,
     "CUS": 1,
@@ -1732,6 +1736,16 @@
       "entity": "APP-0002",
       "detail": "Ready for Handover to Activated: Phone issued (IMEI 353433786001921). First installment due 2026-11-14",
       "kind": "INFO"
+    },
+    {
+      "id": "AUD-0048",
+      "ts": "2026-12-26T10:55:00.039Z",
+      "date": "2026-12-26",
+      "actor": "Super Admin",
+      "action": "OWNERSHIP",
+      "entity": "LSE-0001",
+      "detail": "Transfer blocked: Contractual balance is zero",
+      "kind": "WARN"
     }
   ],
   "receipts": {
@@ -1995,5 +2009,5 @@
   },
   "calls": [],
   "sms": [],
-  "updatedAt": "2026-12-26T10:38:33.527Z"
+  "updatedAt": "2026-12-26T10:55:00.244Z"
 }
