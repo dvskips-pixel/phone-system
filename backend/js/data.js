@@ -22,6 +22,7 @@ const DEFAULT_PERMS = {
   'settings': ['Super Admin'],
   'perms.manage': ['Super Admin'],
   'device.manage': ['Super Admin', 'Product Admin', 'Inventory Officer'],
+  'device.switchOff': ['Super Admin', 'Product Admin'],
   'handover': ['Inventory Officer'],
   'agreement.generate': ['Sales Agent', 'Approver', 'Senior Approver', 'Super Admin'],
   'agreement.accept': ['Customer', 'Sales Agent'],
@@ -48,6 +49,8 @@ const PERM_ROWS = [
   ['pricing.manage', 'Configure prices and lease durations'],
   ['pricing.activate', 'Activate pricing'],
   ['device.manage', 'Register and allocate devices'],
+  ['device.switchOff', 'Switch off / restore a phone on missed installment', 'Product Admin only; requires an installment overdue past grace'],
+
   ['handover', 'Record handover'],
   ['agreement.generate', 'Generate lease agreement', 'System; authorized staff may initiate'],
   ['agreement.accept', 'Accept agreement (customer side)'],

@@ -724,7 +724,7 @@
   const TONE = {
     ok: ['Paid', 'Active', 'Approved', 'Activated', 'Success', 'Verified', 'Customer-Owned', 'Closed', 'Processed', 'Sent', 'Matched', 'Pass', 'Resolved', 'Issued', 'Fully Paid', 'Signed', 'Deposit Received'],
     warn: ['Due', 'Grace Period', 'Pending', 'Partially Paid', 'Under Review', 'Submitted', 'Deposit Pending', 'Agreement Pending', 'Reserved', 'Ready for Handover', 'Promised', 'Open', 'Retry queued', 'Pending approval', 'Refer', 'Quarantined', 'More Information Required', 'Settlement Pending', 'Ownership Transfer Pending', 'Pending Activation', 'Received', 'Escalated', 'On Hold', 'Awaiting', 'Awaiting signatures'],
-    bad: ['Overdue', 'Rejected', 'Failed', 'Collections', 'Disputed', 'Terminated', 'Cancelled', 'Expired', 'Unmatched', 'Declined', 'Reversed', 'Initiation Failed', 'Needs review'],
+    bad: ['Overdue', 'Rejected', 'Failed', 'Collections', 'Disputed', 'Terminated', 'Cancelled', 'Expired', 'Unmatched', 'Declined', 'Reversed', 'Initiation Failed', 'Needs review', 'Switched Off'],
     info: ['Draft', 'Duplicate', 'Suppressed', 'Inactive', 'Superseded', 'Locked']
   };
 
@@ -1330,17 +1330,54 @@
       dr = pr.filter(p => p.status === 'Draft'),
       old = E.s.leases.filter(L => E.pricing(L.terms.pricingId).status !== 'Active');
     const noPrice = E.s.products.filter(p => !act.some(x => x.productId === p.id));
+    const canPower = E.can('device.switchOff');
+    const overdueLeases = E.s.leases.filter(L => !L.closed && !L.terminated && L.activationDate && E.overdueInstallments(L).length);
+    const switchedOff = E.s.devices.filter(d => d.power && d.power.off);
+    const missedHtml = overdueLeases.length
+      ? '<div class="scroll"><table class="t"><thead><tr><th>Customer / lease</th><th>IMEI</th><th class="r">Overdue</th><th>Phone</th><th></th></tr></thead><tbody>' +
+        overdueLeases.map(L => {
+          const od = E.overdueInstallments(L);
+          const amt = od.reduce((s, i) => s + E.instOutstanding(L, i), 0);
+          const days = Math.max(...od.map(i => E.instState(L, i).daysPast));
+          const d = L.deviceId ? E.device(L.deviceId) : null;
+          const isOff = !!(d && d.power && d.power.off);
+          const state = isOff ? chip('Switched Off') : chip('Phone On');
+          const action = !d
+            ? '<span class="muted small">No phone linked</span>'
+            : !canPower
+              ? ''
+              : isOff
+                ? btn('phonePower', 'Restore phone', { sm: 1, cls: 'primary', d: { id: L.id, off: 0 } })
+                : btn('phonePower', 'Switch off phone', { sm: 1, cls: 'danger', d: { id: L.id, off: 1 } });
+          return `<tr><td><button class="link" data-act="openLease" data-id="${esc(L.id)}">${esc(custName(L.customerId))}</button><br><span class="muted small">${esc(L.id)} · ${esc(E.cust(L.customerId).phone || '')}</span></td><td>${d ? '<b>' + esc(d.imei) + '</b>' + (isOff ? '<br><span class="muted small">' + esc(d.power.by) + ', ' + fd(d.power.date) + '</span>' : '') : '<span class="muted">None</span>'}</td><td class="r"><b>${$m(amt)}</b><br><span class="muted small">${days} days late</span></td><td>${state}</td><td>${action}</td></tr>`;
+        }).join('') + '</tbody></table></div>'
+      : '<div class="audit-empty">No installment is past the grace period. Phones can only be switched off when a client misses an installment beyond grace.</div>';
+    const offHtml = switchedOff.length
+      ? '<div class="scroll"><table class="t"><thead><tr><th>IMEI</th><th>Customer / lease</th><th>Switched off by</th><th>Reason</th><th></th></tr></thead><tbody>' +
+        switchedOff.map(d => {
+          const L = E.s.leases.find(x => x.deviceId === d.id) || null;
+          return '<tr><td><b>' + esc(d.imei) + '</b><br><span class="muted small">' + esc(prodName(d.productId)) + '</span></td><td>' +
+            (L ? '<button class="link" data-act="openLease" data-id="' + esc(L.id) + '">' + esc(custName(L.customerId)) + '</button><br><span class="muted small">' + esc(L.id) + '</span>' : '<span class="muted">Unlinked</span>') +
+            '</td><td>' + esc(d.power.by) + '<br><span class="muted small">' + fd(d.power.date) + '</span></td><td>' + esc(d.power.reason) + '</td><td>' +
+            (canPower ? btn('phonePower', 'Restore phone', { sm: 1, cls: 'primary', d: L ? { id: L.id, off: 0 } : { dev: d.id, off: 0 } }) : '') +
+            '</td></tr>';
+        }).join('') + '</tbody></table></div>'
+      : '<div class="audit-empty">No phones are currently switched off.</div>';
     return {
       eyebrow: 'Product admin',
-      title: 'Catalogue and pricing',
-      intro: `${plural(act.length, 'price is', 'prices are')} on sale across ${plural(E.s.products.length, 'phone', 'phones')}. Editing a price creates a new version, so signed agreements never change.`,
+      title: 'Catalogue, pricing and device control',
+      intro: `${plural(act.length, 'price is', 'prices are')} on sale across ${plural(E.s.products.length, 'phone', 'phones')}. Editing a price creates a new version, so signed agreements never change. Phones can be switched off when an installment stays overdue past the grace period.`,
       metrics: [
         { h: 'Prices on sale', v: act.length, note: 'Active and effective', good: 1 },
         { h: 'Drafts to activate', v: dr.length, note: 'Need an approver' },
-        { h: 'Leases on older prices', v: old.length, note: 'Unchanged by new versions' },
-        { h: 'Phones without a price', v: noPrice.length, note: 'Not available to customers', bad: noPrice.length }
+        { h: 'Overdue leases', v: overdueLeases.length, note: 'Past grace period', bad: overdueLeases.length },
+        { h: 'Phones switched off', v: switchedOff.length, note: 'Remote power-off active', bad: switchedOff.length }
       ],
       rows: [
+        [
+          { title: 'Missed installments — switch off phone', label: 'Device control', html: missedHtml },
+          { title: 'Phones switched off', label: 'Remote state', html: offHtml }
+        ],
         [
           {
             title: 'Drafts waiting',
@@ -2315,6 +2352,12 @@
       if (E.can('dispute.manage')) act.push(btn('dispute', 'Open dispute'));
       if (E.can('adjust.request')) act.push(btn('adjust', 'Request adjustment'));
       if (E.can('ownership.transfer')) act.push(btn('checks', 'Run completion checks') + btn('transfer', 'Complete ownership transfer', { cls: out <= 0 ? 'primary' : '' }));
+      if (E.can('device.switchOff') && L.deviceId) {
+        const d = E.device(L.deviceId);
+        const isOff = !!(d.power && d.power.off);
+        if (!isOff && E.overdueInstallments(L).length) act.push(btn('phonePower', 'Switch off phone', { cls: 'danger', d: { id: L.id, off: 1 } }));
+        if (isOff) act.push(btn('phonePower', 'Restore phone', { cls: 'primary', d: { id: L.id, off: 0 } }));
+      }
     }
     const pays = E.s.payments.filter(p => p.leaseId === L.id).slice().reverse(),
       led = E.entries(L).slice().reverse();
@@ -2326,7 +2369,7 @@
     <div class="ph" style="margin-top:8px">
       <div>
         <h1>${L.id}: ${esc(c.name)}</h1>
-        <div class="row">${leaseChips(L)}<span class="muted">${esc(prodName(L.terms.productId))}${L.handover ? ', IMEI ' + L.handover.imei : ''}</span></div>
+        <div class="row">${leaseChips(L)}${L.deviceId && E.device(L.deviceId).power?.off ? chip('Switched Off') : ''}<span class="muted">${esc(prodName(L.terms.productId))}${L.handover ? ', IMEI ' + L.handover.imei : ''}</span></div>
       </div>
       <button class="link" data-act="openApp" data-id="${a.id}">View application ${a.ref}</button>
     </div>
@@ -2512,6 +2555,49 @@
       } catch (error) {
         toast(`Could not open the attachment: ${error.message}`, 'bad');
       }
+    },
+    phonePower(el) {
+      const off = el.dataset.off === '1';
+      const L = el.dataset.id ? E.lease(el.dataset.id) : null;
+      const d = L ? (L.deviceId ? E.device(L.deviceId) : null) : (E.device(el.dataset.dev) || null);
+      if (!d) return toast('No phone is linked to this action.', 'bad');
+      const c = L ? E.cust(L.customerId) : null;
+      const od = L ? E.overdueInstallments(L) : [];
+      const amt = od.reduce((s, i) => s + E.instOutstanding(L, i), 0);
+      const days = od.length ? Math.max(...od.map(i => E.instState(L, i).daysPast)) : 0;
+      const intro = '<p>IMEI <b>' + esc(d.imei) + '</b>' +
+        (c ? ' · ' + esc(c.name) + (c.phone ? ' (' + esc(c.phone) + ')' : '') : '') +
+        (L ? ' · ' + esc(L.id) : '') + '</p>' +
+        (off ? '<p>' + (od.length ? '<b>' + od.length + ' overdue installment' + (od.length > 1 ? 's' : '') + '</b> totaling ' + $m(amt) + ', up to ' + days + ' days past grace.' : 'No installment is past grace.') + '</p>' : '');
+      reasonForm(
+        off ? 'Switch off phone' : 'Restore phone',
+        'Reason (recorded in the audit log)',
+        off ? 'Issue switch-off command' : 'Issue restore command',
+        reason => {
+          try {
+            if (L) {
+              E.setPhonePower(L.id, off, reason);
+            } else {
+              E.need('device.switchOff');
+              const power = {
+                off: false, command: 'POWER_ON', at: new Date().toISOString(), date: E.s.date,
+                by: E.role, leaseId: null, customerId: null, imei: d.imei,
+                reason: String(reason || '').trim() || 'Phone restored'
+              };
+              d.power = power;
+              E.devEvent(d, 'Restored remotely: ' + power.reason);
+              E.log('PHONE POWER', d.id, 'POWER_ON for unlinked device: ' + power.reason, 'INFO');
+            }
+            save();
+            render();
+            toast((off ? 'Switch-off' : 'Restore') + ' command recorded for IMEI ' + d.imei + '.', off ? 'bad' : '');
+          } catch (error) {
+            toast(error.message, 'bad');
+            render();
+          }
+        },
+        intro
+      );
     },
     staffPositionAdd() {
       if (E.role !== 'Super Admin') return toast('Only a Super Admin can manage positions.', 'bad');
@@ -3627,6 +3713,7 @@
     ensureStaffRecords();
     ensureSystemConfig();
     E.s.perms['audit.view'] = ['Super Admin'];
+    if (!Array.isArray(E.s.perms['device.switchOff'])) E.s.perms['device.switchOff'] = ['Super Admin', 'Product Admin'];
     syncStaffPools();
     if (embeddedAttachments || migrateSnapshot() !== beforeMigrations) save();
     else saveLocalOnly();

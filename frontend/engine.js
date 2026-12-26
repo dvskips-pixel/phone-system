@@ -460,6 +460,42 @@ class Engine {
     this.log('DEVICE', d.id, `${on ? 'Quarantined' : 'Released'}: ${reason || 'no reason given'}`);
   }
 
+  /* ---------- remote phone power control ---------- */
+  overdueInstallments(L) {
+    return (L.installments || []).filter(i => this.instState(L, i).status === 'Overdue');
+  }
+
+  setPhonePower(leaseId, off, reason) {
+    this.need('device.switchOff');
+    const L = this.lease(leaseId);
+    if (!L.deviceId) this.fail('No issued phone is linked to this lease.');
+    const d = this.device(L.deviceId);
+    const current = !!(d.power && d.power.off);
+    if (off) {
+      if (L.closed || L.terminated) this.fail('Cannot switch off a phone on a closed or terminated lease.');
+      const overdue = this.overdueInstallments(L);
+      if (!overdue.length) this.fail('A phone can only be switched off when an installment is overdue past the grace period.');
+      if (current) this.fail('This phone is already switched off.');
+    } else if (!current) {
+      this.fail('This phone is not switched off.');
+    }
+    const power = {
+      off: !!off,
+      command: off ? 'POWER_OFF' : 'POWER_ON',
+      at: new Date().toISOString(),
+      date: this.s.date,
+      by: this.role,
+      leaseId: L.id,
+      customerId: L.customerId,
+      imei: d.imei,
+      reason: String(reason || '').trim() || (off ? 'Installment overdue past grace period' : 'Phone restored')
+    };
+    d.power = power;
+    this.devEvent(d, (off ? 'Switched off' : 'Restored') + ' remotely: ' + power.reason);
+    this.log('PHONE POWER', d.id, power.command + ' for ' + L.id + ', ' + this.cust(L.customerId).name + ': ' + power.reason, off ? 'WARN' : 'INFO');
+    return power;
+  }
+
   reserveDevice(appId, devId) {
     this.need('device.manage');
     const a = this.app(appId), d = this.device(devId);

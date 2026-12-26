@@ -4,6 +4,7 @@ const { Engine } = require('./engine');
 const {
   KES,
   money,
+  D,
   normPhone,
   luhnOk,
   makeImei,
@@ -116,6 +117,23 @@ function createApplicant(engine, overrides = {}) {
   });
   e.as('Approver', () => e.decide(app.id, 'approve', 'Within policy', 'OTHER'));
   return { customer, app, pricing };
+}
+
+function createActivatedLease(engine, overrides = {}) {
+  const e = engine || seedEngine();
+  const { customer, app } = createApplicant(e, { customer: overrides.customer || {} });
+  e.as('Customer', () => e.acceptAgreement(app.id, { acknowledged: true, signature: 'Grace Wanjiku' }));
+  e.as('Approver', () => e.authorizeAgreement(app.id));
+  const device = e.as('Inventory Officer', () => e.registerDevice({
+    productId: 'TEC-SP20-256',
+    imei: makeImei(overrides.imeiBase || '35634510017781'),
+    condition: 'New'
+  }));
+  e.as('Inventory Officer', () => e.reserveDevice(app.id, device.id));
+  const stk = e.as('Customer', () => e.initiateStk({ appId: app.id, purpose: 'deposit', phone: customer.phone }));
+  e.simPay(stk.id);
+  const lease = e.as('Inventory Officer', () => e.handover(app.id, { accessories: 'Charger', condition: 'New', customerConfirmed: true }));
+  return { customer, app, device, lease };
 }
 
 function runAllTests() {
@@ -533,6 +551,47 @@ function runAllTests() {
     const first = e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445595', phone: '0712345679' })));
     assert(first.id, 'The first customer should be registered');
     expectError(() => e.as('Sales Agent', () => e.registerCustomer(makeCustomer({ idNo: '33445595', phone: '0712345680' }))), 'Duplicate identity should be blocked');
+  });
+
+  add('TC-045', 'Product Admin can switch off a phone only after an installment is overdue past grace', () => {
+    const e = seedEngine();
+    const { lease, device } = createActivatedLease(e);
+    expectError(() => e.as('Product Admin', () => e.setPhonePower(lease.id, true, 'Not overdue yet')), 'Switch-off should be blocked while installments are current');
+    e.advanceTo(D.addDays(lease.installments[0].due, 4));
+    const power = e.as('Product Admin', () => e.setPhonePower(lease.id, true, 'Missed installment'));
+    assert(power.command === 'POWER_OFF' && power.off === true, 'The command should be recorded as POWER_OFF');
+    assert(e.device(device.id).power.off === true, 'The device should show as switched off');
+    assert(e.device(device.id).history.some(item => /Switched off remotely/.test(item.event)), 'The device history should record the switch-off');
+    assert(e.s.audit.some(item => item.action === 'PHONE POWER' && item.entity === device.id && /POWER_OFF/.test(item.detail)), 'The audit log should record the switch-off');
+  });
+
+  add('TC-046', 'Phone switch-off is limited to Product Admin and Super Admin', () => {
+    const e = seedEngine();
+    const { lease } = createActivatedLease(e);
+    e.advanceTo(D.addDays(lease.installments[0].due, 4));
+    ['Sales Agent', 'Inventory Officer', 'Collections Officer', 'Finance Officer'].forEach(role => {
+      expectError(() => e.as(role, () => e.setPhonePower(lease.id, true, 'Unauthorized')), `${role} should not be allowed to switch off a phone`);
+    });
+    assert(e.as('Product Admin', () => e.can('device.switchOff')), 'Product Admin should have the device.switchOff permission');
+    assert(e.as('Super Admin', () => e.can('device.switchOff')), 'Super Admin should have the device.switchOff permission');
+  });
+
+  add('TC-047', 'Restoring a switched-off phone records POWER_ON and works after lease closure', () => {
+    const e = seedEngine();
+    const { lease, device } = createActivatedLease(e);
+    e.advanceTo(D.addDays(lease.installments[0].due, 4));
+    e.as('Product Admin', () => e.setPhonePower(lease.id, true, 'Missed installment'));
+    lease.closed = true;
+    const power = e.as('Product Admin', () => e.setPhonePower(lease.id, false, 'Client paid'));
+    assert(power.command === 'POWER_ON' && power.off === false, 'The command should be recorded as POWER_ON');
+    assert(e.device(device.id).power.off === false, 'The device should show as restored');
+    assert(e.s.audit.some(item => item.action === 'PHONE POWER' && /POWER_ON/.test(item.detail)), 'The audit log should record the restore');
+  });
+
+  add('TC-048', 'Older saved state is migrated with the phone switch-off permission', () => {
+    const e = new Engine({ perms: { settings: ['Super Admin'] } });
+    assert(Array.isArray(e.s.perms['device.switchOff']), 'Normalising state should add the permission');
+    assert(e.s.perms['device.switchOff'].includes('Product Admin'), 'Product Admin should receive the migrated permission');
   });
 
   const passed = results.filter(r => r.passed).length;
