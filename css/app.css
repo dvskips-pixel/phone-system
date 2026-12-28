@@ -28,6 +28,15 @@
   --info: #1f6aa8;
   --mute-bg: #f1f5f9;
   --mute: #556278;
+  --metric-border: #e7ecf4;
+  --metric-shadow: 0 1px 2px rgba(15, 23, 42, .03), 0 14px 30px -18px rgba(15, 23, 42, .22);
+  --metric-label: #64748b;
+  --metric-value: #0f172a;
+  --metric-blob-1: #e2ecff;
+  --metric-blob-2: #e4f8ec;
+  --metric-blob-3: #ebe4fc;
+  --metric-blob-4: #fff0dc;
+  --metric-blob-5: #fde7ef;
   color: var(--ink);
   color-scheme: light;
   box-sizing: border-box;
@@ -90,6 +99,15 @@
   --info: #8db4ee;
   --mute-bg: #1a3155;
   --mute: #a8b8ce;
+  --metric-border: #223a5f;
+  --metric-shadow: 0 1px 2px rgba(0, 0, 0, .22), 0 14px 30px -18px rgba(0, 0, 0, .55);
+  --metric-label: #9fb2cc;
+  --metric-value: #f1f5fb;
+  --metric-blob-1: #1c355e;
+  --metric-blob-2: #173a30;
+  --metric-blob-3: #2d2757;
+  --metric-blob-4: #3f3020;
+  --metric-blob-5: #3d2233;
   color-scheme: dark;
 }
 
@@ -2447,62 +2465,72 @@ details > summary::-webkit-details-marker {
 #appShell .overview-heading .intro { margin-top: 3px; font-size: 11px; }
 #appShell .metrics {
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 12px;
+  gap: 14px;
+  margin-top: 16px;
   overflow: visible;
   border: 0;
   border-radius: 0;
 }
 #appShell .metric-card {
   position: relative;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
-  height: 96px;
-  padding: 10px 14px;
+  min-height: 132px;
+  padding: 20px 22px 18px;
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  border: 1px solid var(--metric-border);
+  border-radius: 18px;
   background: var(--surface);
-  box-shadow: 0 2px 6px rgba(20, 38, 72, .06);
+  box-shadow: var(--metric-shadow);
 }
 #appShell .metric-card::after {
   position: absolute;
-  right: -18px;
-  bottom: -36px;
+  right: -14%;
+  bottom: -10%;
   display: block;
-  width: 72px;
-  height: 72px;
+  width: auto;
+  height: 96%;
+  aspect-ratio: 1 / 1;
   border-radius: 50%;
-  background: var(--hover);
+  background: var(--metric-blob-1);
   content: "";
+  pointer-events: none;
 }
-#appShell .metric-card:nth-child(2)::after,
-#appShell .metric-card:nth-child(3)::after,
-#appShell .metric-card:nth-child(4)::after,
-#appShell .metric-card:nth-child(5)::after { background: var(--hover); }
+#appShell .metric-card:nth-child(2)::after { background: var(--metric-blob-2); }
+#appShell .metric-card:nth-child(3)::after { background: var(--metric-blob-3); }
+#appShell .metric-card:nth-child(4)::after { background: var(--metric-blob-4); }
+#appShell .metric-card:nth-child(5)::after { background: var(--metric-blob-5); }
 #appShell .metric-card h2 {
   position: relative;
   z-index: 1;
-  margin-bottom: 8px;
-  color: var(--ink);
-  font-size: 10px;
-  font-weight: 750;
-  letter-spacing: .6px;
+  margin: 0;
+  color: var(--metric-label);
+  font-size: clamp(10px, 0.82vw, 12px);
+  font-weight: 650;
+  letter-spacing: 1px;
+  line-height: 1.35;
   white-space: normal;
 }
 #appShell .metric-value {
   position: relative;
   z-index: 1;
-  color: var(--ink);
-  font-size: 18px;
-  line-height: 1.15;
+  margin-top: 10px;
+  color: var(--metric-value);
+  font-size: clamp(19px, 1.75vw, 28px);
+  font-weight: 800;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
 }
 #appShell .metric-value.danger { color: var(--bad); }
 #appShell .metric-note {
   position: relative;
   z-index: 1;
-  margin-top: 5px;
-  color: var(--soft);
-  font-size: 11px;
+  margin: auto 0 0;
+  padding-top: 14px;
+  color: var(--metric-label);
+  font-size: clamp(11px, 0.88vw, 13px);
+  line-height: 1.4;
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
@@ -2586,13 +2614,11 @@ details > summary::-webkit-details-marker {
   #appShell .header-profile-copy { display: none; }
   #appShell .role-chip select { max-width: 140px; }
   #appShell .clock-chip { font-size: 11px; }
-  #appShell .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #appShell .metric-card { height: 96px; padding: 10px 12px; }
-  #appShell .metric-card h2 { margin-bottom: 8px; font-size: 10px; }
-  #appShell .metric-value { font-size: 18px; }
-  #appShell .metric-note { margin-top: 5px; font-size: 11px; }
-  #appShell .metric-card:nth-child(2) { border-right: 1px solid var(--line); }
-  #appShell .metric-card:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+  #appShell .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  #appShell .metric-card { min-height: 116px; padding: 16px 18px 15px; border-radius: 16px; }
+  #appShell .metric-card h2 { font-size: 10px; letter-spacing: .9px; }
+  #appShell .metric-value { margin-top: 8px; font-size: 22px; }
+  #appShell .metric-note { padding-top: 10px; font-size: 12px; }
   #appShell .lower-grid { grid-template-columns: 1fr; }
   #appShell .nav-item { gap: 9px; padding: 0 10px; font-size: 13px; }
   #appShell .nav-item.selected { padding-left: 8px; }
@@ -2633,7 +2659,7 @@ details > summary::-webkit-details-marker {
   #appShell .clock-chip { display: none; }
   #appShell .role-chip select { max-width: 94px; }
   #appShell .sign-out-button { padding: 0 6px; }
-  #appShell .metric-value { font-size: 15px; }
+  #appShell .metric-value { font-size: 19px; }
   .quick-action { flex: 1 1 calc(50% - 6px); padding: 0 8px; }
 }
 
