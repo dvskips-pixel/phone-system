@@ -2486,16 +2486,17 @@ details > summary::-webkit-details-marker {
 }
 #appShell .metric-card::after {
   position: absolute;
-  right: -14%;
-  bottom: -10%;
+  right: 0;
+  bottom: 0;
   display: block;
   width: auto;
-  height: 96%;
+  height: 108%;
   aspect-ratio: 1 / 1;
   border-radius: 50%;
   background: var(--metric-blob-1);
   content: "";
   pointer-events: none;
+  transform: translate(31%, 22%);
 }
 #appShell .metric-card:nth-child(2)::after { background: var(--metric-blob-2); }
 #appShell .metric-card:nth-child(3)::after { background: var(--metric-blob-3); }
