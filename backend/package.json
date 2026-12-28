@@ -2,9 +2,12 @@
   "name": "spectrum-credit-phone-lease-desk",
   "version": "1.0.0",
   "description": "Spectrum Credit Limited - Kenya device leasing desk with full ledger, credit assessment, M-PESA integration, and role-based controls",
-  "main": "server.js",
+  "main": "api/server.js",
   "scripts": {
-    "start": "node server.js",
+    "start": "node api/server.js",
+    "start:legacy-python": "python3 server.py",
+    "start:legacy-node": "node server.js",
+    "db:migrate": "node api/migrate.js",
     "build": "node scripts/build.js",
     "test": "node -e \"const { runAllTests } = require('./js/uat'); const r = runAllTests(); console.log('Passed:', r.passed, '/', r.total); if (r.failed > 0) { console.error('Failed:', r.failed); process.exit(1); }\"",
     "test:verbose": "node -e \"const { runAllTests } = require('./js/uat'); const r = runAllTests(); console.log(JSON.stringify(r, null, 2)); if (r.failed > 0) process.exit(1);\"",
@@ -20,6 +23,11 @@
     "fintech"
   ],
   "author": "Davis Kirui <dvskips-pixel>",
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "mysql2": "^3.12.0"
+  }
 }
 

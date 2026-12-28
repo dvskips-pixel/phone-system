@@ -23,11 +23,15 @@ const DEFAULT_PERMS = {
   'perms.manage': ['Super Admin'],
   'device.manage': ['Super Admin', 'Product Admin', 'Inventory Officer'],
   'device.switchOff': ['Super Admin', 'Product Admin'],
+  'device.restrict.request': ['Super Admin', 'Product Admin', 'Collections Officer'],
+  'device.restrict.approve': ['Super Admin', 'Senior Approver'],
   'handover': ['Inventory Officer'],
   'agreement.generate': ['Sales Agent', 'Approver', 'Senior Approver', 'Super Admin'],
   'agreement.accept': ['Customer', 'Sales Agent'],
   'agreement.authorize': ['Approver', 'Senior Approver', 'Super Admin'],
   'payment.initiate': ['Customer', 'Sales Agent', 'Collections Officer', 'Finance Officer'],
+  'payment.deduction.manage': ['Super Admin', 'Finance Officer'],
+  'payment.post': ['Payment Integration'],
   'payment.reconcile': ['Finance Officer'],
   'adjust.request': ['Finance Officer'],
   'adjust.approve': ['Finance Approver', 'Super Admin'],
@@ -50,12 +54,16 @@ const PERM_ROWS = [
   ['pricing.activate', 'Activate pricing'],
   ['device.manage', 'Register and allocate devices'],
   ['device.switchOff', 'Switch off / restore a phone on missed installment', 'Product Admin only; requires an installment overdue past grace'],
+  ['device.restrict.request', 'Request device restriction or unlock', 'Requires a missed installment; needs approval before the command is issued'],
+  ['device.restrict.approve', 'Approve device restriction or unlock', 'A different authorized checker must approve the request'],
 
   ['handover', 'Record handover'],
   ['agreement.generate', 'Generate lease agreement', 'System; authorized staff may initiate'],
   ['agreement.accept', 'Accept agreement (customer side)'],
   ['agreement.authorize', 'Authorize agreement (company representative)'],
-  ['payment.initiate', 'Initiate M-PESA STK Push', 'Customer-facing application or authorized staff action'],
+  ['payment.initiate', 'Initiate M-PESA STK Push', 'Customer-facing application or authorized staff action; partial amounts and full settlement supported'],
+  ['payment.deduction.manage', 'Authorise, revoke and run scheduled deductions', 'Requires explicit customer consent on the financing account'],
+  ['payment.post', 'Post verified provider payments', 'System integration only; screenshots and manual confirmation are never accepted'],
   ['payment.reconcile', 'Reconcile exceptions'],
   ['collections.record', 'Record collection follow-up'],
   ['dispute.manage', 'Open and resolve disputes'],
@@ -70,7 +78,8 @@ const PERM_ROWS = [
 ];
 
 const SYSTEM_ONLY = [
-  ['Confirm payment', 'Only verified payment integration and reconciliation process. No person can mark a payment as paid.'],
+  ['Confirm payment', 'Only the authenticated provider integration can post a payment. No person can mark a payment as paid from a screenshot or manual confirmation.'],
+  ['Scheduled deduction', 'Only authorised mandates with customer consent can post installments on their due dates.'],
   ['Transfer ownership', 'Done by system once every completion check passes. Staff handle exceptions only.']
 ];
 

@@ -30,6 +30,8 @@ const DEFAULT_PERMS = {
   'agreement.accept': ['Customer', 'Sales Agent'],
   'agreement.authorize': ['Approver', 'Senior Approver', 'Super Admin'],
   'payment.initiate': ['Customer', 'Sales Agent', 'Collections Officer', 'Finance Officer'],
+  'payment.deduction.manage': ['Super Admin', 'Finance Officer'],
+  'payment.post': ['Payment Integration'],
   'payment.reconcile': ['Finance Officer'],
   'adjust.request': ['Finance Officer'],
   'adjust.approve': ['Finance Approver', 'Super Admin'],
@@ -59,7 +61,9 @@ const PERM_ROWS = [
   ['agreement.generate', 'Generate lease agreement', 'System; authorized staff may initiate'],
   ['agreement.accept', 'Accept agreement (customer side)'],
   ['agreement.authorize', 'Authorize agreement (company representative)'],
-  ['payment.initiate', 'Initiate M-PESA STK Push', 'Customer-facing application or authorized staff action'],
+  ['payment.initiate', 'Initiate M-PESA STK Push', 'Customer-facing application or authorized staff action; partial amounts and full settlement supported'],
+  ['payment.deduction.manage', 'Authorise, revoke and run scheduled deductions', 'Requires explicit customer consent on the financing account'],
+  ['payment.post', 'Post verified provider payments', 'System integration only; screenshots and manual confirmation are never accepted'],
   ['payment.reconcile', 'Reconcile exceptions'],
   ['collections.record', 'Record collection follow-up'],
   ['dispute.manage', 'Open and resolve disputes'],
@@ -74,7 +78,8 @@ const PERM_ROWS = [
 ];
 
 const SYSTEM_ONLY = [
-  ['Confirm payment', 'Only verified payment integration and reconciliation process. No person can mark a payment as paid.'],
+  ['Confirm payment', 'Only the authenticated provider integration can post a payment. No person can mark a payment as paid from a screenshot or manual confirmation.'],
+  ['Scheduled deduction', 'Only authorised mandates with customer consent can post installments on their due dates.'],
   ['Transfer ownership', 'Done by system once every completion check passes. Staff handle exceptions only.']
 ];
 

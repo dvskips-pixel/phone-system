@@ -12,15 +12,17 @@ An end-to-end device financing, leasing desk, and double-entry ledger management
 ## 1. System Architecture
 
 The project is structured with a dual-engine architecture:
-1. **Interactive Client & Node.js Server Runtime**:
+1. **React Client & Node.js/Express API Runtime**:
    - `index.html`: Fast, modular frontend shell with responsive UI, dark/light theme support, and tabular layout.
    - `css/app.css`: Comprehensive design system with responsive breakpoints, metric cards, status badges, and accessibility styling.
    - `js/data.js`: System roles, permissions matrix, document types, standard lease clauses, and product catalogue.
    - `js/ledger.js`: Financial math (integer cents), Luhn-15 IMEI generator & validator, equal-installment schedule builder.
    - `js/engine.js`: Complete business rules engine (credit assessment, digital agreements, IMEI allocation, double-entry ledger, daily lifecycle scheduler, disputes & waivers).
-   - `js/app.js`: UI controller handling reactive state, role switching, search, dialogs, and real-time clock.
+   - `js/app.js`: UI controller handling reactive state, role switching, search, dialogs, real-time clock, and bulk phone import from CSV, TXT, pasted rows, or text-based PDF files.
    - `scripts/build.js`: Automated build verification and test runner script.
-   - `server.js`: Node.js HTTP server providing static hosting, REST endpoints, and M-PESA Daraja webhook simulation (zero external dependencies).
+   - `api/server.js`: Express REST API for authenticated access, customer portal reads, role checks, applications, accounts, schedules, payments, USSD sessions, provider result capture, notifications and audit records.
+   - `mysql/schema.sql`: MySQL schema for users, customers, products, applications, financing accounts, schedules, assets, payment transactions, ledger, statements, provider events and audit records.
+   - `server.py` and `server.js`: retained legacy runtimes while teams migrate existing screen actions to the normalized APIs.
 2. **PHP Backend Architecture (`php/`)**:
    - `php/autoload.php`: PSR-4 class autoloader for `SpectrumCredit` namespace.
    - `php/database/schema.sql`: Relational SQLite DDL schema with foreign key constraints and performance indices.
@@ -165,6 +167,10 @@ Every financial movement generates balanced debit and credit entries:
   - Allocates payment to outstanding installments in chronological due-date order.
   - Generates balanced double-entry ledger entries.
 
+The Python server now applies the same safeguards to its shared JSON state. It maps the callback to one customer and lease, checks the requested amount and payer, converts provider KES amounts to the ledger's integer minor units, and allocates to deposit or installments using the configured excess policy. Any excess remains customer credit. A successful posting also writes a statement row and receipt mapping. Repeated provider transaction IDs are acknowledged without another ledger entry; unmatched or invalid callbacks are held for reconciliation.
+
+Provider callback posting is disabled until `MPESA_CALLBACK_TOKEN` is configured. The trusted M-PESA ingress must send that secret in the `X-Mpesa-Callback-Token` header to both `/api/mpesa/callback` and `/api/mpesa/c2b/confirmation`. Requests without the configured token are rejected and cannot update payment state. Screenshot uploads and manual confirmation do not have a payment-posting endpoint.
+
 ---
 
 ## 6. The 5-Gate Ownership Transfer Check
@@ -212,7 +218,22 @@ The test suite covers 51 comprehensive acceptance test scenarios:
 
 ---
 
-## 8. How to Run the Application
+## 8. Node.js / Express and MySQL Runtime
+
+The production API requires MySQL and the dependencies in `backend/package.json`. Provider names and credentials were not supplied, so KYC, USSD, device-control and SMS/email adapters are configurable and remain unavailable until an approved provider endpoint and credentials are set. M-PESA requests use the configured Daraja environment; callback posting requires the approved ingress to forward `X-Mpesa-Callback-Token`.
+
+1. Create a MySQL database and a least-privileged service user.
+2. Copy `.env.example` to an environment file managed by the hosting platform; set `AUTH_SECRET`, database credentials, and a one-time bootstrap admin password.
+3. Install backend dependencies with `npm install` in `backend/`.
+4. Apply the schema and import the current state snapshot: `npm run db:migrate`.
+5. Build the React client from `frontend/`, then start the API with `npm start` in `backend/`.
+6. Remove the bootstrap password from the running environment after the first administrator has been created. Add staff through the Super Admin user endpoint and link customer portal users to their customer record.
+
+The existing React screen engine currently uses an authenticated MySQL JSON compatibility snapshot while its legacy workflow actions are migrated to the normalized REST resources. Customer logins receive a customer-filtered snapshot; employee sign-in roles come from MySQL and cannot be changed from the screen. New APIs enforce database-backed roles. Provider result endpoints record KYC, device-control and notification delivery responses. Do not expose the legacy Python or Node HTTP servers as production APIs. Use TLS, restrict CORS, keep provider secrets in the hosting secret manager, enable encrypted automated MySQL backups and point-in-time recovery, and monitor `/api/health` plus provider delivery queues.
+
+Normalized financing-account lifecycle: `POST /api/applications/:id/originate` requires `assetId` and a `termsSnapshot.configurationVersion`; it reserves a matching in-stock asset and creates the account as `Pending Handover`. An Inventory Officer, Product Admin, or Super Admin then posts `recipientName`, the physically scanned `imei`, `acknowledgement: true`, and optional handover `details` to `POST /api/accounts/:id/handover`. Only a successful matching handover changes the asset to `Assigned` and the account to `Active`. Payment initiation rejects accounts that have not completed this gate. Existing accounts can be inspected through `GET /api/accounts` and `GET /api/accounts/:id/handover`.
+
+## 9. How to Run the Legacy Application
 
 ### Option A: Node.js Server (Recommended for immediate execution)
 Requirements: Node.js v18+ (tested on Node v20.15.1).

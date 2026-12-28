@@ -40,7 +40,7 @@ class Engine {
     out.receipts = out.receipts && typeof out.receipts === 'object' ? out.receipts : {};
     out.sim = Object.assign({}, base.sim, out.sim && typeof out.sim === 'object' ? out.sim : {});
     ['products', 'pricings', 'customers', 'apps', 'devices', 'leases', 'payments',
-      'events', 'ledger', 'tasks', 'notifs', 'adjustments', 'disputes', 'audit', 'deviceRequests'].forEach(k => {
+      'events', 'ledger', 'tasks', 'notifs', 'adjustments', 'disputes', 'audit', 'deviceRequests', 'deductions', 'statements'].forEach(k => {
       if (!Array.isArray(out[k])) out[k] = [];
     });
     out.v = 3;
@@ -56,6 +56,10 @@ class Engine {
       seq: {},
       settings: {
         durations: [3, 6, 9, 12],
+        frequencies: ['Daily', 'Weekly', 'Monthly'],
+        allocationPolicy: 'oldest_due_first',
+        excessPolicy: 'customer_credit',
+        payerMatchPolicy: 'quarantine',
         graceDays: 3,
         reminderOffsets: [-3, 0, 1, 2, 3],
         reservationDays: 7,
@@ -94,6 +98,8 @@ class Engine {
       adjustments: [],
       disputes: [],
       deviceRequests: [],
+      deductions: [],
+      statements: [],
       audit: [],
       receipts: {},
       sim: { providerDown: false, failNextPost: false }
@@ -171,6 +177,186 @@ class Engine {
   pay(id) { return this.get('payments', id, 'Payment'); }
   leaseOfApp(a) { return a.leaseId ? this.lease(a.leaseId) : null; }
 
+  /* ---------- supported payment structures: daily / weekly / monthly ---------- */
+  installmentPlan(p) {
+    const frequency = ['Daily', 'Weekly', 'Monthly'].includes(p.frequency) ? p.frequency : 'Monthly';
+    const count = frequency === 'Daily' ? p.months * 30 : frequency === 'Weekly' ? p.months * 4 : p.months;
+    return { frequency, count, amounts: buildSchedule(p.total, this.depositOf(p), count) };
+  }
+
+  planDue(terms, handoverDate, no) {
+    const freq = terms.frequency || 'Monthly';
+    if (freq === 'Daily') return D.addDays(handoverDate, no);
+    if (freq === 'Weekly') return D.addDays(handoverDate, no * 7);
+    return D.addMonths(handoverDate, no);
+  }
+
+  monthlyEquivalent(o) {
+    const max = o.installments.length ? Math.max(...o.installments) : 0;
+    if (o.frequency === 'Daily') return max * 30;
+    if (o.frequency === 'Weekly') return max * 4;
+    return max;
+  }
+
+  /* ---------- payment allocation controls ---------- */
+  resolvePaymentAccount(ref) {
+    const key = String(ref || '').trim().toUpperCase();
+    if (!key) return { ok: false, reason: 'Payment reference is missing.' };
+    const byLease = this.s.leases.find(x => x.id.toUpperCase() === key);
+    const byApp = this.s.apps.find(x => x.ref.toUpperCase() === key);
+    const byCustomer = this.s.customers.find(x => x.id.toUpperCase() === key);
+    const candidates = [
+      byLease && byLease.id,
+      byApp && byApp.leaseId,
+      byCustomer && (this.s.leases.find(x => x.customerId === byCustomer.id) || {}).id
+    ].filter(Boolean);
+    const unique = [...new Set(candidates)];
+    if (unique.length !== 1) {
+      return { ok: false, reason: `Reference "${key}" does not uniquely map to a financing account.` };
+    }
+    const L = this.s.leases.find(x => x.id === unique[0]);
+    const c = L && this.s.customers.find(x => x.id === L.customerId);
+    if (!L || !c) return { ok: false, reason: `Account "${unique[0]}" has no identifiable customer.` };
+    if (L.closed || L.terminated) {
+      return { ok: false, reason: `Financing account ${L.id} is ${L.closed ? 'closed' : 'terminated'}.` };
+    }
+    return { ok: true, lease: L, customer: c, reference: key, mappedBy: byLease ? 'lease' : byApp ? 'application' : 'customer' };
+  }
+
+  isDuplicatePayment({ providerTxId, idemKey, checkoutRequestId }) {
+    if (providerTxId && this.s.receipts[providerTxId]) {
+      return this.s.payments.find(p => p.id === this.s.receipts[providerTxId]) || { id: this.s.receipts[providerTxId] };
+    }
+    return this.s.payments.find(p =>
+      (providerTxId && p.providerTxId === providerTxId && ['Success', 'Reversed'].includes(p.status)) ||
+      (idemKey && p.idemKey === idemKey && ['Success', 'Reversed'].includes(p.status)) ||
+      (checkoutRequestId && p.checkoutRequestId === checkoutRequestId && p.status === 'Success')
+    ) || null;
+  }
+
+  validatePayment({ reference, amount, status, phone, expectedAmount, providerTxId, lease, customer }) {
+    if (status !== 'Success' && status !== 0 && status !== '0') {
+      return { ok: false, reason: 'Callback status is not a successful collection.' };
+    }
+    if (!providerTxId || !String(providerTxId).trim()) {
+      return { ok: false, reason: 'A provider transaction identifier is required.' };
+    }
+    if (!Number.isInteger(amount) || amount <= 0) {
+      return { ok: false, reason: 'Payment amount must be a positive whole number of cents.' };
+    }
+    const acct = lease && customer
+      ? { ok: true, lease, customer, reference: lease.id }
+      : this.resolvePaymentAccount(reference);
+    if (!acct.ok) return acct;
+    if (expectedAmount != null && amount !== expectedAmount) {
+      return { ok: false, reason: `Received ${money(amount)} but ${money(expectedAmount)} was requested.` };
+    }
+    const ph = phone ? normPhone(phone) : null;
+    if (ph && this.s.settings.payerMatchPolicy !== 'allow' && ph !== normPhone(acct.customer.phone)) {
+      return { ok: false, reason: 'Payer number does not match the customer on the financing account.' };
+    }
+    return { ok: true, ...acct };
+  }
+
+  postManualPayment() {
+    this.fail('A payment cannot be posted from a screenshot or manual confirmation. Only an authenticated provider callback can credit an account.');
+  }
+
+  customerStatement(customerId) {
+    return (this.s.statements || []).filter(x => x.customerId === customerId)
+      .slice().sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
+      .map(x => ({ ...x, balanceAfter: this.outstanding(this.lease(x.leaseId)) }));
+  }
+
+  /* ---------- authorised scheduled deductions ---------- */
+  authorizeDeduction({ leaseId, source, partner, reference, amount, frequency, startDate, consent }) {
+    this.need('payment.deduction.manage');
+    const L = this.lease(leaseId);
+    if (!L.activationDate || L.closed || L.terminated) this.fail('Scheduled deductions require an active lease.');
+    if (!consent) this.fail('Explicit customer authorisation (consent) is required for a scheduled deduction.');
+    if (!Number.isInteger(amount) || amount <= 0) this.fail('Deduction amount must be positive.');
+    const freq = frequency || L.terms.frequency || 'Monthly';
+    if (!['Daily', 'Weekly', 'Monthly'].includes(freq)) this.fail('Unsupported deduction frequency.');
+    if ((this.s.deductions || []).some(d => d.leaseId === L.id && d.status === 'Active')) {
+      this.fail('This lease already has an active deduction mandate.');
+    }
+    const mandate = {
+      id: this.id('DED'),
+      leaseId: L.id,
+      customerId: L.customerId,
+      source: source || 'Employer payroll',
+      partner: String(partner || '').trim() || 'Authorised payer',
+      reference: String(reference || '').trim() || this.id('MND'),
+      amount,
+      frequency: freq,
+      startDate: startDate || this.s.date,
+      status: 'Active',
+      consent: true,
+      authorizedBy: this.role,
+      authorizedAt: this.s.date,
+      createdBy: this.role,
+      lastRunDate: null,
+      runs: []
+    };
+    this.s.deductions.push(mandate);
+    this.log('DEDUCTION', mandate.id, `Authorised ${money(amount)} ${freq.toLowerCase()} deduction for ${L.id} via ${mandate.partner} (ref ${mandate.reference}) by ${this.role}`);
+    return mandate;
+  }
+
+  revokeDeduction(id, reason) {
+    this.need('payment.deduction.manage');
+    const d = (this.s.deductions || []).find(x => x.id === id);
+    if (!d) this.fail('Deduction mandate not found.');
+    if (d.status !== 'Active') this.fail('This mandate is not active.');
+    if (!reason) this.fail('A reason is required to revoke a deduction mandate.');
+    d.status = 'Revoked';
+    d.revokedBy = this.role;
+    d.revokedAt = this.s.date;
+    d.revokeReason = reason;
+    this.log('DEDUCTION', d.id, `Revoked by ${this.role}: ${reason}`, 'WARN');
+    return d;
+  }
+
+  runDeductions(onDate = this.s.date) {
+    this.need('payment.deduction.manage');
+    let posted = 0;
+    for (const d of (this.s.deductions || []).filter(x => x.status === 'Active' && x.startDate <= onDate)) {
+      const L = this.s.leases.find(x => x.id === d.leaseId);
+      if (!L || L.closed || L.terminated) continue;
+      const due = L.installments.find(i => i.due === onDate && this.instOutstanding(L, i) > 0);
+      if (!due) continue;
+      if (this.openDisputes(L).some(x => !x.instId || x.instId === due.id)) continue;
+      const txId = `DED-${d.id}-${onDate}`;
+      if (this.isDuplicatePayment({ providerTxId: txId, idemKey: txId })) continue;
+      const amt = Math.min(d.amount, this.instOutstanding(L, due));
+      if (amt <= 0) continue;
+      const p = {
+        id: this.id('PAY'),
+        leaseId: L.id,
+        customerId: L.customerId,
+        channel: 'Scheduled Deduction',
+        purpose: 'installment',
+        installmentId: due.id,
+        amount: amt,
+        currency: 'KES',
+        phone: normPhone(this.cust(L.customerId).phone),
+        status: 'Pending',
+        requestedAt: onDate,
+        requestedBy: this.role,
+        recon: 'Awaiting provider',
+        deductionId: d.id,
+        idemKey: txId,
+        providerTxId: null
+      };
+      this.s.payments.push(p);
+      this.as('Payment Integration', () => this.postPayment(p, amt, txId));
+      d.lastRunDate = onDate;
+      d.runs.push({ date: onDate, amount: amt, installmentId: due.id, paymentId: p.id });
+      posted++;
+    }
+    return posted;
+  }
+
   /* ---------- catalogue & pricing ---------- */
   addProduct(d) {
     this.need('pricing.manage');
@@ -205,6 +391,7 @@ class Engine {
     } else if (!S.durations.includes(p.months)) {
       err.push(`${p.months} months is not a permitted duration (${S.durations.join(', ')}).`);
     }
+    if (!S.frequencies.includes(p.frequency || 'Monthly')) err.push('Installment frequency must be one of ' + S.frequencies.join(', ') + '.');
     if (!(p.total > 0)) err.push('Total lease price must be positive.');
     if (p.depositType === 'percent' && !(p.depositValue > 0 && p.depositValue < 100)) {
       err.push('Deposit percentage must be above 0 and below 100.');
@@ -224,8 +411,8 @@ class Engine {
       err.push('Reminder schedule must be whole days relative to the due date.');
     }
     if (!err.length) {
-      const sch = buildSchedule(p.total, dep, p.months);
-      if (sch.length !== p.months || dep + sch.reduce((a, b) => a + b, 0) !== p.total) {
+      const plan = this.installmentPlan(p), sch = plan.amounts;
+      if (sch.length !== plan.count || dep + sch.reduce((a, b) => a + b, 0) !== p.total) {
         err.push('Installment schedule does not reconcile to the total.');
       }
     }
@@ -243,7 +430,7 @@ class Engine {
       total: d.total,
       depositType: d.depositType || 'fixed',
       depositValue: d.depositValue,
-      frequency: 'Monthly',
+      frequency: d.frequency || 'Monthly',
       graceDays: d.graceDays ?? this.s.settings.graceDays,
       reminderOffsets: d.reminderOffsets || [...this.s.settings.reminderOffsets],
       from: d.from || this.s.date,
@@ -302,7 +489,7 @@ class Engine {
 
   buildOffer(p) {
     const dep = this.depositOf(p);
-    const inst = buildSchedule(p.total, dep, p.months);
+    const plan = this.installmentPlan(p), inst = plan.amounts;
     return {
       pricingId: p.id,
       pricingVersion: p.version,
@@ -313,7 +500,9 @@ class Engine {
       balance: p.total - dep,
       installments: inst,
       count: inst.length,
-      frequency: p.frequency,
+      frequency: plan.frequency,
+      count: inst.length,
+      monthlyEquivalent: this.monthlyEquivalent({ frequency: plan.frequency, installments: inst }),
       graceDays: p.graceDays,
       reminderOffsets: [...p.reminderOffsets]
     };
@@ -829,7 +1018,7 @@ class Engine {
       I = a.assessment.inputs,
       c = this.cust(a.customerId),
       offer = a.offer || this.buildOffer(this.pricing(a.pricingId));
-    const inst = Math.max(...offer.installments);
+    const inst = this.monthlyEquivalent(offer);
     const basis = I.source === 'Business' ? I.cashflow : I.source === 'Casual' ? Math.round(I.income * 0.8) : I.income;
     const ratio = Math.round((inst / basis) * 1000) / 10;
     const dsr = Math.round(((I.obligations + inst) / basis) * 1000) / 10;
@@ -1076,8 +1265,8 @@ class Engine {
       sections: [
         { id: 'parties', title: 'Parties', rows: [['Lessor', S.company], ['Customer', c.name], ['National ID', c.idNo], ['Mobile number', c.phone], ['Customer number', c.id], ['Application', a.ref]] },
         { id: 'device', title: 'Device', rows: [['Description', `${p.brand} ${p.model} ${p.storage}, ${p.condition}`], ['IMEI', dev ? dev.imei : 'Recorded when a phone is reserved, and confirmed at handover'], ['Accessories', 'Recorded at handover']] },
-        { id: 'term', title: 'Duration and commencement', rows: [['Lease duration', `${o.count} months`], ['Commencement', 'The day the phone is handed over'], ['First installment', 'One month after commencement'], ['Billing', 'Monthly']] },
-        { id: 'schedule', title: 'Deposit and installment schedule', table: [['Deposit', 'Before handover', o.deposit], ...o.installments.map((x, i) => [`Installment ${i + 1}`, `${i + 1} month${i ? 's' : ''} after commencement`, x])] },
+        { id: 'term', title: 'Duration and commencement', rows: [['Lease duration', `${o.months} months, ${o.count} ${(o.frequency || 'Monthly').toLowerCase()} installments`], ['Commencement', 'The day the phone is handed over'], ['First installment', o.frequency === 'Daily' ? 'One day after commencement' : o.frequency === 'Weekly' ? 'Seven days after commencement' : 'One month after commencement'], ['Billing', o.frequency || 'Monthly'], ['Allocation policy', 'Oldest due installment first; excess held as customer credit unless an approved policy applies']] },
+        { id: 'schedule', title: 'Deposit and installment schedule', table: [['Deposit', 'Before handover', o.deposit], ...o.installments.map((x, i) => [`Installment ${i + 1}`, `${i + 1} ${(o.frequency || 'Monthly') === 'Daily' ? 'day' : (o.frequency || 'Monthly') === 'Weekly' ? 'week' : 'month'}${i ? 's' : ''} after commencement`, x])] },
         { id: 'charges', title: 'Total payable and itemised charges', table: [['Deposit', '', o.deposit], [`Installments (${o.count})`, '', o.balance], ['Delivery, administration, insurance or any other charge', 'None', 0], ['Total payable', '', o.total]] },
         ...CLAUSE_KEYS.map(k => ({ id: k, title: CLAUSE_TITLES[k], text: fill(S.clauses[k]) }))
       ]
@@ -1249,10 +1438,11 @@ class Engine {
       L.deviceId = d.id;
       this.devEvent(d, `Issued to ${this.cust(a.customerId).name} on lease ${L.id}`);
       L.activationDate = this.s.date;
+      L.frequency = L.terms.frequency || 'Monthly';
       L.installments = L.terms.installments.map((amt, i) => ({
         id: `${L.id}-I${i + 1}`,
         no: i + 1,
-        due: D.addMonths(this.s.date, i + 1),
+        due: this.planDue(L.terms, this.s.date, i + 1),
         amount: amt
       }));
       L.handover = { by: this.role, date: this.s.date, imei: d.imei, accessories: accessories || '', condition: condition || '' };
@@ -1364,7 +1554,8 @@ class Engine {
       const t = this.s.date,
         order = [...L.installments].sort((a, b) => (a.due < b.due ? -1 : 1));
       const nextUp = order.find(i => i.due > t && this.instOutstanding(L, i) > 0);
-      const elig = order.filter(i => purpose === 'settlement' || i.due <= t || i === nextUp || i.id === target);
+      const advance = this.s.settings.excessPolicy === 'advance_installments' && purpose !== 'settlement';
+      const elig = order.filter(i => purpose === 'settlement' || i.due <= t || i === nextUp || advance || i.id === target);
       if (target) {
         const k = elig.findIndex(x => x.id === target);
         if (k > 0) elig.unshift(elig.splice(k, 1)[0]);
@@ -1399,7 +1590,16 @@ class Engine {
   }
 
   postPayment(p, amount, receipt) {
+    if (!['Payment Integration', 'M-PESA (simulated)', 'M-PESA (C2B)', 'System'].includes(this.role)) {
+      this.fail('Payment posting is restricted to the verified provider integration. A screenshot or manual confirmation is never proof of payment.');
+    }
+    if (!receipt || !String(receipt).trim()) this.fail('A provider transaction identifier is required before posting.');
+    if (this.isDuplicatePayment({ providerTxId: receipt, idemKey: p.idemKey, checkoutRequestId: p.checkoutRequestId })) {
+      this.fail('Duplicate provider transaction: this payment has already been posted.');
+    }
     const L = this.lease(p.leaseId);
+    const check = this.validatePayment({ reference: L.id, amount, status: 'Success', phone: p.phone, providerTxId: receipt, lease: L, customer: this.cust(p.customerId) });
+    if (!check.ok) this.fail('Payment validation failed: ' + check.reason);
     const { allocs, credit } = this.allocate(L, p.purpose, amount, p.installmentId);
     const en = this.entry(L, { type: 'PAYMENT', paymentId: p.id, receipt, cash: amount, allocations: allocs, credit });
     p.status = 'Success';
@@ -1407,7 +1607,14 @@ class Engine {
     p.recon = 'Matched';
     p.confirmedAt = this.s.date;
     p.ledgerId = en.id;
+    p.accountMapping = { reference: L.id, customerId: p.customerId, leaseId: L.id, mappedBy: check.mappedBy };
     this.s.receipts[receipt] = p.id;
+    this.s.statements.push({
+      id: this.id('STM'), date: this.s.date, customerId: p.customerId, leaseId: L.id,
+      paymentId: p.id, receipt, channel: p.channel, purpose: p.purpose, amount,
+      allocations: allocs, credit
+    });
+    this.log('PAYMENT', p.id, `Posted ${money(amount)} for ${L.id} (${p.customerId}) using provider tx ${receipt}: ${allocs.map(x => x.target + ' ' + money(x.amount)).join(', ') || 'credit only'}${credit ? '; credit ' + money(credit) : ''}`);
     this.afterPosting(L);
     return en;
   }
@@ -1435,7 +1642,7 @@ class Engine {
     if (cr <= 0) return;
     for (const i of L.installments) {
       if (cr <= 0) break;
-      if (i.due > this.s.date) break;
+      if (i.due > this.s.date && this.s.settings.excessPolicy !== 'advance_installments') break;
       const o = this.instOutstanding(L, i);
       if (o > 0) {
         const a = Math.min(o, cr);
@@ -1464,35 +1671,43 @@ class Engine {
     };
   }
 
-  initiateStk({ appId, purpose, installmentId, phone }) {
+  initiateStk({ appId, purpose, installmentId, phone, amount: oAmount }) {
     this.need('payment.initiate');
     const a = this.app(appId), L = this.leaseOfApp(a), c = this.cust(a.customerId);
     if (!L) this.fail('There is no signed agreement to collect against.');
     if (!['deposit', 'installment', 'settlement'].includes(purpose)) this.fail('Unknown payment purpose.');
-    let amount, target = null;
+    let amount, fullAmount = 0, target = null;
     if (purpose === 'deposit') {
       if (!['Deposit Pending', 'Deposit Received', 'Ready for Handover'].includes(a.status)) {
         this.fail('Deposit cannot be collected at this stage.');
       }
-      amount = this.depositOutstanding(L);
-      if (amount <= 0) this.fail('Deposit is already fully paid.');
+      fullAmount = this.depositOutstanding(L);
+      if (fullAmount <= 0) this.fail('Deposit is already fully paid.');
     } else {
       if (!L.activationDate || L.closed || L.terminated) this.fail('This lease is not collecting installments.');
       if (purpose === 'installment') {
         const i = installmentId ? L.installments.find(x => x.id === installmentId) : this.nextInstallment(L);
         if (!i) this.fail('No installment is outstanding.');
         target = i.id;
-        amount = this.instOutstanding(L, i);
-        if (amount <= 0) this.fail('That installment is already paid and cannot be charged again.');
+        fullAmount = this.instOutstanding(L, i);
+        if (fullAmount <= 0) this.fail('That installment is already paid and cannot be charged again.');
       } else {
-        amount = this.settlementQuote(L).amount;
+        fullAmount = this.settlementQuote(L).amount;
       }
-      if (amount <= 0) this.fail('Nothing is owed.');
+      if (fullAmount <= 0) this.fail('Nothing is owed.');
+    }
+    amount = fullAmount;
+    if (oAmount != null) {
+      if (!Number.isInteger(oAmount) || oAmount <= 0) this.fail('Payment amount must be a positive whole number of cents.');
+      if (purpose === 'settlement' && oAmount < fullAmount) this.fail('Settlement must cover the full outstanding quote; use a partial installment payment instead.');
+      if (purpose !== 'settlement' && oAmount > fullAmount) this.fail('Amount exceeds the outstanding balance for this item.');
+      amount = oAmount;
     }
     const ph = normPhone(phone || c.phone);
     if (!ph) this.fail('Phone number is not a valid M-PESA number.');
-    if (this.s.payments.some(p => p.leaseId === L.id && p.purpose === purpose && p.installmentId === target && p.status === 'Pending')) {
-      this.fail('A payment prompt for this item is already waiting for the customer.');
+    const idemKey = `STK:${L.id}:${purpose}:${target || '-'}:${amount}`;
+    if (this.s.payments.some(p => p.idemKey === idemKey && p.status === 'Pending')) {
+      this.fail('An identical payment prompt is already waiting for the customer.');
     }
     const key = `${L.id}:${purpose}:${target || '-'}:${amount}:${this.entries(L).length}`;
     const p = {
@@ -1505,7 +1720,9 @@ class Engine {
       amount,
       currency: 'KES',
       phone: ph,
-      idemKey: key,
+      idemKey,
+      partial: amount < fullAmount,
+      accountMapping: { reference: L.id, customerId: c.id, leaseId: L.id, mappedBy: 'lease' },
       status: 'Pending',
       requestedAt: this.s.date,
       requestedBy: this.role,
@@ -1574,17 +1791,13 @@ class Engine {
       ev.note = `Provider result ${cb.ResultCode}: nothing posted; amount stays outstanding.`;
       return;
     }
-    if (this.s.receipts[cb.MpesaReceiptNumber] || ['Success', 'Reversed'].includes(p.status)) {
+    if (this.isDuplicatePayment({ providerTxId: cb.MpesaReceiptNumber, idemKey: p.idemKey, checkoutRequestId: cb.CheckoutRequestID })) {
       ev.status = 'Duplicate';
-      ev.note = 'Already posted. Acknowledged without a second posting.';
+      ev.note = 'Duplicate provider identifier or idempotency key. Acknowledged without a second posting.';
       return;
     }
-    const bad =
-      cb.Amount !== p.amount
-        ? `Received ${money(cb.Amount)} but ${money(p.amount)} was requested.`
-        : cb.PhoneNumber && cb.PhoneNumber !== p.phone
-        ? 'Payer number differs from the number prompted.'
-        : '';
+    const validation = this.validatePayment({ reference: p.leaseId, amount: cb.Amount, status: cb.ResultCode, phone: cb.PhoneNumber, expectedAmount: p.amount, providerTxId: cb.MpesaReceiptNumber });
+    const bad = validation.ok ? '' : validation.reason;
     if (bad) {
       p.status = 'Quarantined';
       p.recon = 'Needs review';
@@ -1621,44 +1834,70 @@ class Engine {
 
   processC2B(ev) {
     const cb = ev.payload;
-    if (this.s.receipts[cb.TransID]) {
+    if (this.isDuplicatePayment({ providerTxId: cb.TransID, idemKey: 'C2B:' + cb.TransID })) {
       ev.status = 'Duplicate';
-      ev.note = 'Transaction already posted.';
+      ev.note = 'Provider transaction identifier already posted. Acknowledged without a second posting.';
       return;
     }
-    const L = this.s.leases.find(l => l.id === cb.BillRefNumber || this.s.apps.some(a => a.ref === cb.BillRefNumber && a.leaseId === l.id));
-    if (!L || L.closed || L.terminated) {
+    const acct = this.resolvePaymentAccount(cb.BillRefNumber);
+    if (!acct.ok) {
       ev.status = 'Unmatched';
-      ev.note = `Account reference "${cb.BillRefNumber}" matches no open lease. Recorded for investigation; nobody was credited.`;
+      ev.note = acct.reason + ' Recorded for investigation; nobody was credited.';
       return;
     }
+    const L = acct.lease, c = acct.customer;
+    const validation = this.validatePayment({ reference: L.id, amount: cb.Amount, status: 'Success', phone: cb.MSISDN, providerTxId: cb.TransID, lease: L, customer: c });
+    if (!validation.ok && validation.reason !== 'Payer number does not match the customer on the financing account.') {
+      ev.status = 'Quarantined';
+      ev.note = validation.reason + ' Held for Finance review; not applied.';
+      this.log('RECON', cb.TransID, validation.reason, 'WARN');
+      return;
+    }
+    const fullSettlement = L.activationDate && cb.Amount >= this.settlementQuote(L).amount;
+    const purpose = fullSettlement ? 'settlement' : L.activationDate ? 'installment' : 'deposit';
+    const expected = purpose === 'deposit' ? this.depositOutstanding(L) : purpose === 'settlement' ? this.settlementQuote(L).amount : (this.nextInstallment(L) ? this.instOutstanding(L, this.nextInstallment(L)) : cb.Amount);
+    let p;
     this.atomic(() => {
       if (this.s.sim.failNextPost) {
         this.s.sim.failNextPost = false;
         throw new Error('Database error while posting. Transaction rolled back, notice kept for retry.');
       }
-      const p = {
+      p = {
         id: this.id('PAY'),
         leaseId: L.id,
-        customerId: L.customerId,
+        customerId: c.id,
         channel: 'Paybill',
-        purpose: L.activationDate ? 'installment' : 'deposit',
+        purpose,
         installmentId: null,
         amount: cb.Amount,
         currency: 'KES',
-        phone: cb.MSISDN,
+        phone: normPhone(cb.MSISDN) || normPhone(c.phone),
         status: 'Pending',
         requestedAt: this.s.date,
         recon: '',
         providerTxId: cb.TransID,
-        idemKey: cb.TransID
+        idemKey: 'C2B:' + cb.TransID,
+        partial: !fullSettlement && cb.Amount < expected,
+        accountMapping: { reference: String(cb.BillRefNumber).trim().toUpperCase(), customerId: c.id, leaseId: L.id, mappedBy: acct.mappedBy }
       };
       this.s.payments.push(p);
       ev.paymentId = p.id;
-      this.postPayment(p, cb.Amount, cb.TransID);
+      if (!validation.ok) {
+        p.status = 'Quarantined';
+        p.recon = 'Needs review';
+        p.receivedAmount = cb.Amount;
+        p.resultDesc = validation.reason;
+        ev.status = 'Quarantined';
+        ev.note = validation.reason + ' Held for Finance review; not applied.';
+        this.log('RECON', p.id, validation.reason, 'WARN');
+        return;
+      }
+      this.as('Payment Integration', () => this.postPayment(p, cb.Amount, cb.TransID));
     });
-    ev.status = 'Processed';
-    ev.note = 'Matched by account reference and posted once.';
+    if (ev.status !== 'Quarantined') {
+      ev.status = 'Processed';
+      ev.note = `Customer ${c.name} and account ${L.id} identified from reference ${String(cb.BillRefNumber).trim().toUpperCase()}; ${purpose} posted once under provider tx ${cb.TransID}.`;
+    }
   }
 
   retryEvent(id) {
@@ -1675,7 +1914,7 @@ class Engine {
     if (!reason) this.fail('A reason is required to resolve a reconciliation exception.');
     if (decision === 'apply') {
       this.atomic(() => {
-        this.postPayment(this.s.payments.find(x => x.id === payId), p.receivedAmount, p.providerTxId);
+        this.as('Payment Integration', () => this.postPayment(this.s.payments.find(x => x.id === payId), p.receivedAmount, p.providerTxId));
       });
       this.s.payments.find(x => x.id === payId).recon = 'Resolved: applied as received';
     } else {
@@ -1759,12 +1998,13 @@ class Engine {
   }
 
   simC2B(o) {
+    const acct = this.resolvePaymentAccount(o.ref);
     const cb = {
       authentic: o.authentic !== false,
       TransID: o.transId || this.receiptNo(),
       BillRefNumber: o.ref,
       Amount: o.amount,
-      MSISDN: o.phone || '254700000000'
+      MSISDN: o.phone || (acct.ok ? normPhone(acct.customer.phone) : '254700000000')
     };
     this.as('M-PESA (simulated)', () => this.receiveC2B(cb));
     return cb;

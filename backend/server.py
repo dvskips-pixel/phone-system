@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from github_publish import GitHubPublisher
+from payment_allocation import process_c2b_confirmation, process_stk_callback
 
 ROOT = Path(__file__).resolve().parent
 FRONTEND_DIST = ROOT.parent / "frontend" / "dist"
@@ -25,6 +26,8 @@ HOST = os.environ.get("HOST", "0.0.0.0")
 STARTED = time.monotonic()
 AUDIT_LOGS: list[dict] = []
 AUDIT_LOCK = threading.Lock()
+STATE_LOCK = threading.RLock()
+MPESA_CALLBACK_TOKEN = os.environ.get("MPESA_CALLBACK_TOKEN", "")
 PUBLISHER = None if os.environ.get("DISABLE_GITHUB_PUBLISH") == "1" else GitHubPublisher(
     STATE_FILE, ROOT / "data" / "gh-pages-publish"
 )
@@ -52,6 +55,8 @@ DEFAULT_PERMS = {
     "agreement.accept": ["Customer", "Sales Agent"],
     "agreement.authorize": ["Approver", "Senior Approver", "Super Admin"],
     "payment.initiate": ["Customer", "Sales Agent", "Collections Officer", "Finance Officer"],
+    "payment.deduction.manage": ["Super Admin", "Finance Officer"],
+    "payment.post": ["Payment Integration"],
     "payment.reconcile": ["Finance Officer"], "adjust.request": ["Finance Officer"],
     "adjust.approve": ["Finance Approver", "Super Admin"], "staff.changes.approve": ["Senior Approver"],
     "collections.record": ["Collections Officer"], "dispute.manage": ["Finance Officer", "Collections Officer"],
@@ -84,7 +89,7 @@ class ApiHandler(BaseHTTPRequestHandler):
         return {
             "Access-Control-Allow-Origin": "*",
             "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-            "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With, ngrok-skip-browser-warning",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With, X-Mpesa-Callback-Token, ngrok-skip-browser-warning",
             "Access-Control-Allow-Private-Network": "true",
         }
 
@@ -157,13 +162,15 @@ class ApiHandler(BaseHTTPRequestHandler):
             self.json(200, {"catalogue": []})
         elif path == "/api/state":
             try:
-                stat = STATE_FILE.stat()
-                tag = entity_tag(stat)
+                with STATE_LOCK:
+                    stat = STATE_FILE.stat()
+                    tag = entity_tag(stat)
+                    content = STATE_FILE.read_bytes()
                 headers = {**self.cors_headers(), "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-cache", "ETag": tag}
                 if tag in [item.strip() for item in self.headers.get("If-None-Match", "").split(",")]:
                     self.send_bytes(304, headers=headers)
                     return
-                self.send_bytes(200, STATE_FILE.read_bytes(), headers, compress=True)
+                self.send_bytes(200, content, headers, compress=True)
             except FileNotFoundError:
                 self.json(404, {"error": "No shared state has been saved yet"})
         elif path == "/api/audit":
@@ -182,10 +189,11 @@ class ApiHandler(BaseHTTPRequestHandler):
                 self.json(400, {"error": "Invalid state data"})
                 return
             state["updatedAt"] = now_iso()
-            STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-            temp_file = STATE_FILE.with_name(f"{STATE_FILE.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-            temp_file.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
-            os.replace(temp_file, STATE_FILE)
+            with STATE_LOCK:
+                STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+                temp_file = STATE_FILE.with_name(f"{STATE_FILE.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+                temp_file.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
+                os.replace(temp_file, STATE_FILE)
             if PUBLISHER:
                 PUBLISHER.schedule()
             stat = STATE_FILE.stat()
@@ -208,21 +216,45 @@ class ApiHandler(BaseHTTPRequestHandler):
             self.json(200, {"MerchantRequestID": "MR-" + secrets.token_hex(4).upper(), "CheckoutRequestID": request_id, "ResponseCode": "0", "ResponseDescription": "Success. Request accepted for processing", "CustomerMessage": "Success. Request accepted for processing"})
         elif path == "/api/mpesa/callback":
             callback = body.get("Body", {}).get("stkCallback", body) if isinstance(body.get("Body"), dict) else body
-            with AUDIT_LOCK:
-                AUDIT_LOGS.append({"time": now_iso(), "type": "STK_PUSH_CALLBACK", "payload": callback})
-            self.json(200, {"ResultCode": 0, "ResultDesc": "Callback accepted and queued for processing"})
+            self.handle_provider_callback("STK_PUSH_CALLBACK", callback, process_stk_callback)
         elif path == "/api/mpesa/c2b/validation":
             self.json(200, {"ResultCode": 0, "ResultDesc": "Accepted"})
         elif path == "/api/mpesa/c2b/confirmation":
-            with AUDIT_LOCK:
-                AUDIT_LOGS.append({"time": now_iso(), "type": "C2B_CONFIRMATION", "payload": body})
-            self.json(200, {"ResultCode": 0, "ResultDesc": "Payment confirmation received"})
+            self.handle_provider_callback("C2B_CONFIRMATION", body, process_c2b_confirmation)
         elif path == "/api/engine/evaluate":
             self.json(501, {"error": "Credit evaluation requires an active product and pricing configuration; this API route is not available in the Python server yet."})
         elif path == "/api/test/run":
             self.json(501, {"error": "The JavaScript UAT suite has not been ported to Python."})
         else:
             self.json(404, {"error": f"Endpoint {self.command} {path} not found"})
+
+    def handle_provider_callback(self, event_type: str, payload: dict, processor) -> None:
+        """Only a secret-authenticated provider callback can mutate payment state."""
+        supplied = self.headers.get("X-Mpesa-Callback-Token", "")
+        if not MPESA_CALLBACK_TOKEN:
+            self.json(503, {"ResultCode": 1, "ResultDesc": "Provider callback authentication is not configured"})
+            return
+        if not secrets.compare_digest(supplied.encode("utf-8"), MPESA_CALLBACK_TOKEN.encode("utf-8")):
+            self.json(401, {"ResultCode": 1, "ResultDesc": "Unauthenticated payment callback rejected"})
+            return
+        if not isinstance(payload, dict):
+            self.json(400, {"ResultCode": 1, "ResultDesc": "Invalid provider callback payload"})
+            return
+        try:
+            with STATE_LOCK:
+                state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+                status, result = processor(state, payload)
+                state["updatedAt"] = now_iso()
+                temp_file = STATE_FILE.with_name(f"{STATE_FILE.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+                temp_file.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
+                os.replace(temp_file, STATE_FILE)
+            with AUDIT_LOCK:
+                AUDIT_LOGS.append({"time": now_iso(), "type": event_type, "status": status, "eventId": result.get("eventId"), "result": result})
+            if PUBLISHER:
+                PUBLISHER.schedule()
+            self.json(status, result)
+        except FileNotFoundError:
+            self.json(503, {"ResultCode": 1, "ResultDesc": "Shared payment state is not available"})
 
     def static_file(self, request_path: str) -> None:
         decoded = unquote(request_path)
