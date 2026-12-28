@@ -80,12 +80,11 @@ function buildSchedule(total, deposit, n) {
   return arr;
 }
 
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { KES, money, D, normPhone, luhnOk, makeImei, buildSchedule };
-}
 if (typeof window !== 'undefined') {
   window.SpectrumLedger = { KES, money, D, normPhone, luhnOk, makeImei, buildSchedule };
   window.SpectrumLedgerLedger = window.SpectrumLedger;
+} else if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { KES, money, D, normPhone, luhnOk, makeImei, buildSchedule };
 }
 })();
 

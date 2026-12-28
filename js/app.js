@@ -17,8 +17,9 @@
   const KEY = 'spectrum-credit-state-v4';
   const CURRENT_BUSINESS_DATE = '2026-12-26';
   const AUDIT_CLEAR_KEY = 'spectrum-credit-audit-cleared-v1';
-  const AUTH_KEY = 'spectrum-credit-demo-session';
-  const LOGIN_ACCOUNTS = [
+  const AUTH_KEY = 'spectrum-credit-access-token';
+  const AUTH_ROLE_KEY = 'spectrum-credit-auth-role';
+  const FILE_DEMO_ACCOUNTS = [
     { role: 'Super Admin', email: 'superadmin@spectrum.co.ke', password: 'SpC!Admin-92#Kp' },
     { role: 'Product Admin', email: 'product.admin@spectrum.co.ke', password: 'SpC!Product-47#Mv' },
     { role: 'Sales Agent', email: 'sales.agent@spectrum.co.ke', password: 'SpC!Sales-35#Rt' },
@@ -30,7 +31,8 @@
     { role: 'Finance Approver', email: 'finance.approver@spectrum.co.ke', password: 'SpC!FinApprove-39#Dk' },
     { role: 'Collections Officer', email: 'collections.officer@spectrum.co.ke', password: 'SpC!Collect-16#Fc' },
     { role: 'Auditor', email: 'auditor@spectrum.co.ke', password: 'SpC!Audit-48#Wp' },
-    { role: 'Compliance Officer', email: 'compliance.officer@spectrum.co.ke', password: 'SpC!Compliance-67#Ts' }
+    { role: 'Compliance Officer', email: 'compliance.officer@spectrum.co.ke', password: 'SpC!Compliance-67#Ts' },
+    { role: 'Customer', email: 'customer.demo@spectrum.co.ke', password: 'SpC!Customer-91#Qm' }
   ];
   const ATTACHMENT_DB = 'spectrum-credit-attachments-v1';
   const ATTACHMENT_STORE = 'customer-files';
@@ -71,8 +73,11 @@
   const IS_FILE_ORIGIN = location.protocol === 'file:';
   // GitHub Pages is a static host with no /api/state backend; run from browser storage there.
   const IS_STATIC_HOST = /(^|\.)github\.io$/i.test(location.hostname);
-  const STATE_API = IS_STATIC_HOST ? null : (IS_FILE_ORIGIN ? 'http://127.0.0.1:3000/api/state' : 'api/state');
-  const SYNC_HEADERS = { 'ngrok-skip-browser-warning': '1' };
+  const STATE_API = IS_STATIC_HOST || IS_FILE_ORIGIN ? null : 'api/state';
+  const syncHeaders = () => ({
+    'ngrok-skip-browser-warning': '1',
+    ...(sessionStorage.getItem(AUTH_KEY) ? { Authorization: `Bearer ${sessionStorage.getItem(AUTH_KEY)}` } : {})
+  });
   let syncTimer = null;
   let syncChain = Promise.resolve();
   let syncDirty = false;
@@ -98,7 +103,7 @@
   async function fetchServerState() {
     if (!STATE_API) return null;
     try {
-      const headers = { ...SYNC_HEADERS };
+      const headers = syncHeaders();
       if (stateEtag) headers['If-None-Match'] = stateEtag;
       const resp = await fetch(STATE_API, { cache: 'no-store', headers });
       if (resp.status === 304) return null;
@@ -132,7 +137,7 @@
   async function fetchSeedState() {
     if (window.SPECTRUM_SEED_STATE?.v === 3) return window.SPECTRUM_SEED_STATE;
     try {
-      const resp = await fetch('data/seed-state.json', { cache: 'no-cache', headers: { ...SYNC_HEADERS } });
+      const resp = await fetch('data/seed-state.json', { cache: 'no-cache', headers: syncHeaders() });
       if (!resp.ok) return null;
       const ct = resp.headers.get('content-type') || '';
       if (!ct.includes('application/json')) return null;
@@ -269,7 +274,7 @@
   }
 
   function pushServerState() {
-    if (!E || !STATE_API) return syncChain;
+    if (!E || !STATE_API || !sessionStorage.getItem(AUTH_KEY)) return syncChain;
     syncDirty = false;
     const sent = E.s.updatedAt;
     const payload = JSON.stringify({ state: E.s });
@@ -278,7 +283,7 @@
         const resp = await fetch(STATE_API, {
           method: 'POST',
           cache: 'no-store',
-          headers: { 'Content-Type': 'application/json', ...SYNC_HEADERS },
+          headers: { 'Content-Type': 'application/json', ...syncHeaders() },
           body: payload
         });
         if (!resp.ok) throw new Error('Server returned ' + resp.status);
@@ -291,13 +296,7 @@
         }
         if (data && data.githubPublish === 'queued') scheduleGithubStatusToast();
       } catch (err) {
-        // Simple cross-origin fallback for file:// pages where preflight/CORS may be restricted.
-        await fetch(STATE_API, {
-          method: 'POST',
-          mode: 'no-cors',
-          headers: { 'Content-Type': 'text/plain' },
-          body: payload
-        });
+        console.warn('Could not sync state to the authenticated API:', err);
       }
     }).catch(e => console.warn('Could not sync state to server:', e));
     return syncChain;
@@ -310,7 +309,7 @@
     const check = async () => {
       if (++tries > 20) return;
       try {
-        const resp = await fetch(statusUrl, { cache: 'no-store', headers: SYNC_HEADERS });
+        const resp = await fetch(statusUrl, { cache: 'no-store', headers: syncHeaders() });
         if (!resp.ok) return;
         const st = await resp.json();
         if (st.state === 'ok' || st.state === 'error') {
@@ -344,7 +343,7 @@
 
   let pollBusy = false;
   async function refreshFromServer() {
-    if (!STATE_API || pollBusy || !E || document.hidden) return;
+    if (!STATE_API || !sessionStorage.getItem(AUTH_KEY) || pollBusy || !E || document.hidden) return;
     const dlg = document.getElementById('dlg');
     if (dlg && dlg.open) return;
     const active = document.activeElement;
@@ -451,7 +450,7 @@
     const shared = findEmbeddedAttachment(key);
     if (shared) {
       try {
-        const resp = await fetch(shared.dataUrl || shared.url, { headers: { ...SYNC_HEADERS } });
+        const resp = await fetch(shared.dataUrl || shared.url, { headers: syncHeaders() });
         if (!resp.ok) throw new Error('Attachment returned ' + resp.status);
         const blob = await resp.blob();
         return { blob, name: shared.name || key, type: shared.type || blob.type || '' };
@@ -1546,7 +1545,7 @@
   }
 
   function render() {
-    const signedIn = sessionStorage.getItem(AUTH_KEY) === 'signed-in';
+    const signedIn = !!sessionStorage.getItem(AUTH_KEY);
     $('#loginScreen').hidden = signedIn;
     $('#appShell').hidden = !signedIn;
     if (!signedIn) {
@@ -2929,6 +2928,7 @@
   const H = {
     signOut() {
       sessionStorage.removeItem(AUTH_KEY);
+      sessionStorage.removeItem(AUTH_ROLE_KEY);
       ui.loginMethod = 'password';
       ui.loginPhone = '';
       render();
@@ -4071,7 +4071,7 @@
     box.innerHTML = ev.target.value.trim().length < 2 ? '' : r.length ? r.map(x => `<button data-act="${x.act}" data-id="${x.id}">${esc(x.t)}<span>${esc(x.s)}</span></button>`).join('') : '<p>No match.</p>';
   });
 
-  document.addEventListener('submit', ev => {
+  document.addEventListener('submit', async ev => {
     if (ev.target.id === 'forgotForm') {
       ev.preventDefault();
       ui.resetEmail = $('#resetEmail').value.trim();
@@ -4106,14 +4106,61 @@
       error.textContent = 'Enter your email address and password.';
       return;
     }
-    const account = LOGIN_ACCOUNTS.find(item => item.email === email && item.password === password);
-    if (!account) {
-      error.textContent = 'Email address or password is incorrect.';
+    if (IS_FILE_ORIGIN || IS_STATIC_HOST) {
+      const account = FILE_DEMO_ACCOUNTS.find(item => item.email === email && item.password === password);
+      if (!account) {
+        error.textContent = 'Demo email address or password is incorrect.';
+        return;
+      }
+      sessionStorage.setItem(AUTH_KEY, 'offline-demo');
+      sessionStorage.setItem(AUTH_ROLE_KEY, account.role);
+      E.role = account.role;
+      render();
       return;
     }
-    E.role = account.role;
-    sessionStorage.setItem(AUTH_KEY, 'signed-in');
-    render();
+    try {
+      if (!STATE_API) throw new Error('The authenticated server is unavailable from this static preview. Open the application through the Node.js server.');
+      const authUrl = STATE_API.replace(/\/api\/state$/, '/api/auth/login');
+      const readAuthResponse = async response => {
+        const body = await response.text();
+        if (!body) return {};
+        try { return JSON.parse(body); } catch (_) { return {}; }
+      };
+      let response = await fetch(authUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': '1' },
+        body: JSON.stringify({ email, password })
+      });
+      let result = await readAuthResponse(response);
+      if (response.ok && result.mfaRequired) {
+        const code = window.prompt('Enter the current 6-digit code from your authenticator app.');
+        if (!code) throw new Error('Authenticator code is required to finish sign-in.');
+        response = await fetch(authUrl.replace(/\/api\/auth\/login$/, '/api/auth/login/mfa'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': '1' },
+          body: JSON.stringify({ email, password, code: code.trim() })
+        });
+        result = await readAuthResponse(response);
+      }
+      if (response.status >= 500) throw new Error('Login service is unavailable. Start the API server and make sure MySQL is running.');
+      if (!response.ok || !result.token || !result.user) throw new Error(result.error || 'Email address or password is incorrect.');
+      sessionStorage.setItem(AUTH_KEY, result.token);
+      sessionStorage.setItem(AUTH_ROLE_KEY, result.user.role);
+      E.role = result.user.role;
+      const stateResponse = await fetch(STATE_API, { cache: 'no-store', headers: syncHeaders() });
+      if (!stateResponse.ok) throw new Error('Signed in, but account data is not initialized in MySQL. Ask an administrator to import the existing state.');
+      const state = await stateResponse.json();
+      E = new Engine(state);
+      E.role = result.user.role;
+      render();
+    } catch (loginError) {
+      sessionStorage.removeItem(AUTH_KEY);
+      sessionStorage.removeItem(AUTH_ROLE_KEY);
+      const message = String(loginError.message || '');
+      error.textContent = /load failed|failed to fetch|networkerror/i.test(message)
+        ? 'Login service is unreachable. Start the API server and make sure MySQL is running.'
+        : (message || 'Sign-in failed.');
+    }
   });
 
   document.addEventListener('click', ev => {
@@ -4224,15 +4271,27 @@
     syncStaffPools();
     if (embeddedAttachments || migrateSnapshot() !== beforeMigrations) save();
     else saveLocalOnly();
-    if (sessionStorage.getItem(AUTH_KEY) === 'signed-in') render();
+    const token = sessionStorage.getItem(AUTH_KEY);
+    if ((IS_FILE_ORIGIN || IS_STATIC_HOST) && token === 'offline-demo') E.role = sessionStorage.getItem(AUTH_ROLE_KEY) || FILE_DEMO_ACCOUNTS[0].role;
+    if (token && STATE_API) {
+      try {
+        const response = await fetch(STATE_API.replace(/\/api\/state$/, '/api/auth/me'), { headers: syncHeaders(), cache: 'no-store' });
+        const data = await response.json();
+        if (!response.ok || !data.user) throw new Error('Authentication expired.');
+        E.role = data.user.role;
+        sessionStorage.setItem(AUTH_ROLE_KEY, data.user.role);
+        const stateResponse = await fetch(STATE_API, { headers: syncHeaders(), cache: 'no-store' });
+        if (stateResponse.ok) E = new Engine(await stateResponse.json());
+        E.role = data.user.role;
+      } catch (_) {
+        sessionStorage.removeItem(AUTH_KEY);
+        sessionStorage.removeItem(AUTH_ROLE_KEY);
+      }
+    }
+    if (sessionStorage.getItem(AUTH_KEY)) render();
   })();
   window.addEventListener('pagehide', () => {
-    if (!E || !syncDirty || !STATE_API) return;
     syncDirty = false;
-    try {
-      const blob = new Blob([JSON.stringify({ state: E.s })], { type: 'text/plain' });
-      if (navigator.sendBeacon) navigator.sendBeacon(STATE_API, blob);
-    } catch (e) {}
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) refreshFromServer();
